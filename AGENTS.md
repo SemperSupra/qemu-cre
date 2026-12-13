@@ -1,0 +1,4 @@
+# QEMU CRE
+Canonical home for reusable QEMU CRE engineering. Organize by capability, not target. Every module must declare interfaces, dependencies, license, tests, provenance and qualification status. Support humans, automation and agents. Preserve upstream QEMU history and licensing; prefer extensions over invasive patches. No qualification claim without reproducible evidence.
+## Public boundary
+Only reviewed redistributable code, synthetic fixtures and sanitized evidence. Public free-tier Actions may execute approved public workloads. Never import restricted target artifacts, secrets or private history. Modules: core, upstream, vantage-points, sensors, actuators, protectors, causality, experiments, hardware, integrations, sdk, registry, qualification, foundry, interfaces, examples, docs.
