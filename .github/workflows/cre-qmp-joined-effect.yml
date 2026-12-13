@@ -1,0 +1,63 @@
+name: CRE R6 joined guestless QMP observer QTest host effect
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cre-qmp-joined-effect.yml'
+      - 'qualification/qmp/joined_io_witness.py'
+      - 'qualification/qmp/verify_joined_archive.py'
+      - 'pkg/qmpobs/**'
+      - 'cmd/creqmp/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-negative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Checkout exact synthetic PR
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Go protocol tests and joined-evidence forgery refusals
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 ./pkg/qmpobs
+          go vet ./pkg/qmpobs ./cmd/creqmp
+          python3 -m py_compile qualification/qmp/joined_io_witness.py qualification/qmp/verify_joined_archive.py
+          python3 qualification/qmp/joined_io_witness.py selftest
+          python3 qualification/qmp/verify_joined_archive.py selftest
+
+  native-joined:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Checkout exact synthetic PR
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install public QEMU x86 system
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          qemu-system-x86_64 --version
+      - name: Execute one owned guestless QEMU QTest/QMP/host-effect witness
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 qualification/qmp/joined_io_witness.py native --out out/cre-qmp-joined
+          python3 qualification/qmp/joined_io_witness.py verify --out out/cre-qmp-joined
+          python3 qualification/qmp/verify_joined_archive.py verify --directory out/cre-qmp-joined
+      - name: Preserve original positive or first-failure evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cre-r6-qmp-qtest-original
+          path: out/cre-qmp-joined/
+          retention-days: 7
+          if-no-files-found: warn
