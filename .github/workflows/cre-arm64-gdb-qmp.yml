@@ -1,0 +1,73 @@
+name: CRE R3 native ARM64 QEMU GDB/QMP/UART (public synthetic)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cre-arm64-gdb-qmp.yml'
+      - 'qualification/fixtures/rdte/quest3/b04b2_cgroup_native.py'
+      - 'qualification/fixtures/rdte/quest3/vpgdb1_qemu_cross_vantage.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cre-arm64-gdb-qmp.yml'
+      - 'qualification/fixtures/rdte/quest3/b04b2_cgroup_native.py'
+      - 'qualification/fixtures/rdte/quest3/vpgdb1_qemu_cross_vantage.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-negative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Exact-source pins and GDB refusal oracle
+        run: |
+          set -euo pipefail
+          BASE=qualification/fixtures/rdte/quest3
+          test "$(git hash-object "$BASE/vpgdb1_qemu_cross_vantage.py")" = c19865859f9749122071b3ae6021ac2a8148fb6e
+          test "$(git hash-object "$BASE/b04b2_cgroup_native.py")" = 7bc848fc7d0afccd0d9bda4f33251c7a1d7a333b
+          python3 -m py_compile "$BASE/vpgdb1_qemu_cross_vantage.py" "$BASE/b04b2_cgroup_native.py"
+          python3 "$BASE/vpgdb1_qemu_cross_vantage.py" selftest
+  native-arm64:
+    needs: source-negative
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Public QEMU TCG and ARM64 cross compiler
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm
+          qemu-system-aarch64 --version
+      - name: QEMU/GDB/QMP/UART single-session bounded synthetic effect
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 qualification/fixtures/rdte/quest3/vpgdb1_qemu_cross_vantage.py native --out out/cre-arm64-gdb
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('out/cre-arm64-gdb/receipt.json').read_text())
+          assert r['status']=='EXECUTED_PASSED'
+          s=r['state']
+          assert s['one_gdb_step_observed'] and s['qmp_initial_paused'] and s['qmp_post_step_paused'] and s['qmp_resumed_running']
+          assert r['qemu_asm_translation_log_bytes']>50
+          assert s['gdb_pc_before']!=s['gdb_pc_after']
+          print('CRE_R3_ARM64_GDB_QMP_NATIVE_SYNTHETIC_PASS')
+          PY
+      - name: Preserve bounded derived receipt, not guest or kernel
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cre-r3-arm64-gdb-qmp-receipt
+          path: out/cre-arm64-gdb/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Retire local synthetic guest and raw traces
+        if: always()
+        run: rm -rf out/cre-arm64-gdb
