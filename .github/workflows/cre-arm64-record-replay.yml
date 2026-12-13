@@ -1,0 +1,51 @@
+name: CRE VP-RR1 ARM64 QEMU record replay protector
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/quest3-vprr1-record-replay.yml'
+      - 'experiments/arm64/record-replay/vprr1_qemu_record_replay.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deterministic-host-evidence-negative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout own public synthetic source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify static syntax and fail-closed forged evidence controls
+        run: |
+          set -euo pipefail
+          test "$(git hash-object experiments/arm64/record-replay/vprr1_qemu_record_replay.py)" = "dc05464c57f6210913744af1298b84f671fbb266"
+          python3 -m py_compile experiments/arm64/record-replay/vprr1_qemu_record_replay.py
+          python3 experiments/arm64/record-replay/vprr1_qemu_record_replay.py selftest
+  native-arm64-record-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout own public synthetic source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install public ARM64 cross toolchain and QEMU TCG
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-system-arm
+          qemu-system-aarch64 --version
+          aarch64-linux-gnu-gcc --version | head -1
+      - name: Record actual synthetic ARM64 QEMU execution and replay
+        run: |
+          set -euo pipefail
+          python3 experiments/arm64/record-replay/vprr1_qemu_record_replay.py native --out out/cre-arm64-rr
+      - name: Retain separate native record, replay, QMP, UART and original bytes
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cre-arm64-rr-native
+          path: out/cre-arm64-rr/
+          retention-days: 7
+          if-no-files-found: warn
