@@ -62,6 +62,20 @@ func Observe(ctx context.Context, socket string) (Observation, error) {
     c, err := (&net.Dialer{}).DialContext(ctx,"unix",socket)
     if err != nil { return result,fmt.Errorf("QMP connect: %w",err) }
     defer c.Close()
+    return ObserveConnected(ctx,c)
+}
+
+// ObserveConnected reuses the already-open transport, allowing a caller to
+// verify SO_PEERCRED on this EXACT connection before any QMP negotiation.
+// It does not own/close the transport or establish execution authorization.
+func ObserveConnected(ctx context.Context,c net.Conn) (Observation,error) {
+    var result Observation
+    if c==nil { return result,errors.New("nil QMP connection") }
+    if _,ok:=ctx.Deadline(); !ok {
+        var cancel context.CancelFunc
+        ctx,cancel=context.WithTimeout(ctx,defaultTimeout)
+        defer cancel()
+    }
     if deadline, ok := ctx.Deadline(); ok { _ = c.SetDeadline(deadline) }
     scanner := bufio.NewScanner(c)
     scanner.Buffer(make([]byte,0,4096), maxQMPLine)
