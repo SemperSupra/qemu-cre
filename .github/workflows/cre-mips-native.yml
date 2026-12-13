@@ -69,6 +69,19 @@ jobs:
           assert r['mutationAuthority']=='NONE'
           print('CRE_R2_MIPS_NATIVE_SYNTHETIC_CANDIDATE_PASS')
           PY
+      - name: Emit bounded synthetic failure code without traces
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path(".scratch/cre-mips-tcg/receipt.json")
+          if not p.exists():
+              print("CRE_R2_DIAGNOSTIC=RECEIPT_ABSENT")
+          else:
+              d = json.loads(p.read_text())
+              print("CRE_R2_DIAGNOSTIC=" + json.dumps({k: d.get(k, "UNKNOWN") for k in ("status", "errorClass", "failureCode", "claimCeiling")}, sort_keys=True))
+          PY
       - name: Preserve bounded derived receipt only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
