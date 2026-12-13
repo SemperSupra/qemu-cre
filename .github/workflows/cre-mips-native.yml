@@ -1,0 +1,82 @@
+name: CRE R2 native MIPS TCG memory sensor (public synthetic)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cre-mips-native.yml'
+      - 'qualification/fixtures/rdte/cre-mips/**'
+      - 'qualification/fixtures/rdte/quest3/vendor/qemu-8.2.2/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cre-mips-native.yml'
+      - 'qualification/fixtures/rdte/cre-mips/**'
+      - 'qualification/fixtures/rdte/quest3/vendor/qemu-8.2.2/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout owned public candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Original QEMU GPL header, plugin ABI and synthetic negative oracle
+        run: |
+          set -euo pipefail
+          BASE=qualification/fixtures/rdte
+          test "$(git hash-object "$BASE/quest3/vendor/qemu-8.2.2/qemu-plugin.h")" = 4daab6efd291214fab935ee3d44fad95f28152ee
+          test "$(git hash-object "$BASE/cre-mips/mips_tcg_plugin.c")" = b6770663fa441c2a34629ca2970b30b6bbfd9bcf
+          test "$(git hash-object "$BASE/cre-mips/mips_tcg_vantage.py")" = 93904b42a226765c05bf2f6dfa5bd216d6c3d39a
+          python3 -m py_compile "$BASE/cre-mips/mips_tcg_vantage.py"
+          python3 "$BASE/cre-mips/mips_tcg_vantage.py" selftest
+          cc -O2 -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden -std=gnu11 "$BASE/cre-mips/mips_tcg_plugin.c" -o /tmp/libcre_mips_tcg_contract.so
+          nm -D /tmp/libcre_mips_tcg_contract.so | grep -E ' (qemu_plugin_version|qemu_plugin_install)$'
+  native-mips-tcg:
+    needs: source-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install public stock QEMU MIPS TCG and independent toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user binutils-mips-linux-gnu gdb-multiarch
+          qemu-mips --version
+      - name: Native QEMU/GDB/TCG cross-vantage and wrong-binding tests
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p .scratch/cre-mips-tcg
+          python3 qualification/fixtures/rdte/cre-mips/mips_tcg_vantage.py native --receipt .scratch/cre-mips-tcg/receipt.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('.scratch/cre-mips-tcg/receipt.json').read_text())
+          assert r['status']=='EXECUTED_PASSED'
+          assert r['claimCeiling']=='NATIVE_PUBLIC_SYNTHETIC_MIPS_TCG_MEMORY_GDB_ONLY'
+          assert r['sameProcessGdbEntryMatchesStatic'] and r['badEntryBindingRefused']
+          assert r['wrongEndianRefused'] and r['qemuProcessRetired']
+          assert r['tcg']['entry_executions']==1
+          assert r['tcg']['successful_word_loads']==1 and r['tcg']['successful_word_stores']==1
+          assert not r['originalFritzBinaryExecuted'] and not r['creTraceRmiConnected'] and not r['nativeMeshMembership']
+          assert r['mutationAuthority']=='NONE'
+          print('CRE_R2_MIPS_NATIVE_SYNTHETIC_CANDIDATE_PASS')
+          PY
+      - name: Preserve bounded derived receipt only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cre-r2-mips-tcg-synthetic
+          path: .scratch/cre-mips-tcg/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Retire local scratch receipt
+        if: always()
+        run: rm -rf .scratch/cre-mips-tcg
