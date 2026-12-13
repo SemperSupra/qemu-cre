@@ -112,3 +112,68 @@ jobs:
       - name: Retire source build and receipt scratch
         if: always()
         run: rm -rf .scratch/cre-mips-source .scratch/cre-mips-tcg
+
+  independent-receipt-readback:
+    needs: native-mips-tcg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Acquire original public native artifact from this workflow run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cre-r2-mips-tcg-synthetic
+          path: .readback
+      - name: Independently refuse inconsistent or fabricated receipt claims
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import copy, hashlib, json, re
+          p=Path('.readback/receipt.json')
+          blob=p.read_bytes()
+          assert 64 < len(blob) < 8192, 'RECEIPT_SIZE'
+          v=json.loads(blob)
+          def admit(d):
+              expected={'schema','status','claimCeiling','sourceKind','sourceSha256','binarySha256','pluginSha256','headerGitBlob','arch','cpuModel','pluginTransport','staticOracle','sameProcessGdbEntryMatchesStatic','tcg','badEntryBindingRefused','wrongEndianRefused','qemuProcessRetired','privateUnixGdbSocket','originalFritzBinaryExecuted','creTraceRmiConnected','nativeMeshMembership','mutationAuthority','onlyBoundedDerivedReceipt'}
+              if type(d) is not dict or set(d)!=expected: raise ValueError('ENVELOPE')
+              fixed={'schema':'cre.public.mips-tcg-cross-vantage/1',
+                     'status':'EXECUTED_PASSED',
+                     'claimCeiling':'NATIVE_PUBLIC_SYNTHETIC_MIPS_TCG_MEMORY_GDB_ONLY',
+                     'sourceKind':'NEW_SYNTHETIC_ASSEMBLY',
+                     'headerGitBlob':'4daab6efd291214fab935ee3d44fad95f28152ee',
+                     'arch':'ELF32_BE_MIPS32R2',
+                     'cpuModel':'QEMU_24KEc_NOT_PHYSICAL_PARITY',
+                     'pluginTransport':'QEMU_PLUGIN_LINUX_USER_ENV',
+                     'staticOracle':'mips-linux-gnu-nm',
+                     'mutationAuthority':'NONE'}
+              for key,value in fixed.items():
+                  if d.get(key)!=value: raise ValueError('SCOPE_'+key)
+              for key in ('sourceSha256','binarySha256','pluginSha256'):
+                  if type(d.get(key)) is not str or re.fullmatch('[a-f0-9]{64}',d[key]) is None: raise ValueError('SHA_'+key)
+              for key in ('sameProcessGdbEntryMatchesStatic','badEntryBindingRefused','wrongEndianRefused','qemuProcessRetired','privateUnixGdbSocket','onlyBoundedDerivedReceipt'):
+                  if d.get(key) is not True: raise ValueError('POSITIVE_'+key)
+              for key in ('originalFritzBinaryExecuted','creTraceRmiConnected','nativeMeshMembership'):
+                  if d.get(key) is not False: raise ValueError('LIMIT_'+key)
+              t=d.get('tcg')
+              names={'schema','scope','translated_tbs','translated_insns','executed_tbs','executed_insns','entry_executions','successful_word_loads','successful_word_stores'}
+              if type(t) is not dict or set(t)!=names: raise ValueError('TCG_ENVELOPE')
+              if t['schema']!='cre.public.mips-tcg-memory/1' or t['scope']!='synthetic MIPS BE userspace TCG': raise ValueError('TCG_SCOPE')
+              for key in ('translated_tbs','translated_insns','executed_tbs','executed_insns'):
+                  if type(t[key]) is not int or not (0 < t[key] < 2**63): raise ValueError('TCG_METRIC_'+key)
+              for key in ('entry_executions','successful_word_loads','successful_word_stores'):
+                  if type(t[key]) is not int or t[key] != 1: raise ValueError('TCG_ORACLE_'+key)
+              return True
+          assert admit(v)
+          variants=[]
+          for key,value in [('status','EXECUTED_FAILED'),('claimCeiling','HARDWARE_PROVEN'),('sameProcessGdbEntryMatchesStatic',False),('badEntryBindingRefused',False),('wrongEndianRefused',False),('qemuProcessRetired',False),('originalFritzBinaryExecuted',True),('creTraceRmiConnected',True),('nativeMeshMembership',True),('mutationAuthority','UNRESTRICTED')]:
+              d=copy.deepcopy(v);d[key]=value;variants.append(d)
+          d=copy.deepcopy(v);d['tcg']['successful_word_loads']=0;variants.append(d)
+          d=copy.deepcopy(v);d['tcg']['entry_executions']=0;variants.append(d)
+          d=copy.deepcopy(v);d['unverified_private_trace']='/hidden';variants.append(d)
+          for d in variants:
+              try: admit(d)
+              except ValueError: continue
+              raise AssertionError('MUTATION_FALSE_ACCEPT')
+          print('CRE_R2_INDEPENDENT_RECEIPT_PASS mutations_refused=%d receipt_sha256=%s' %
+                (len(variants), hashlib.sha256(blob).hexdigest()))
+          PY
