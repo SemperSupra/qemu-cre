@@ -133,7 +133,8 @@ func TestRefuseSymlinkAndWorldWritableDirectory(t *testing.T){
 func TestRefuseOtherProcessAsQMPPeer(t *testing.T){
     socket,closePeer:=fakePeer(t,false)
     defer closePeer()
-    sleep,err:=exec.Command("sleep","5").Start()
+    sleep:=exec.Command("sleep","5")
+    err:=sleep.Start()
     if err!=nil{t.Skip("no public sleep executable")}
     defer func(){_ =sleep.Process.Kill();_,_=sleep.Process.Wait()}()
     ticks,err:=procStartTicks(sleep.Process.Pid)
