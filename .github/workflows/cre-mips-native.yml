@@ -37,22 +37,41 @@ jobs:
   native-mips-tcg:
     needs: source-contract
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
-      - name: Checkout exact candidate
+      - name: Checkout exact candidate without credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Install public stock QEMU MIPS TCG and independent toolchain
+      - name: Install public source build and independent MIPS/GDB tools
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-user binutils-mips-linux-gnu gdb-multiarch
-          qemu-mips --version
-      - name: Native QEMU/GDB/TCG cross-vantage and wrong-binding tests
+          sudo apt-get install -y --no-install-recommends build-essential ninja-build meson python3-venv pkg-config libglib2.0-dev libpixman-1-dev binutils-mips-linux-gnu gdb-multiarch curl xz-utils ca-certificates
+      - name: Source-build exact QEMU 8.2.2 with Linux-user plugins enabled
+        timeout-minutes: 24
         run: |
           set -euo pipefail
           umask 077
+          mkdir -p .scratch/cre-mips-source
+          curl --proto '=https' --tlsv1.2 --fail --location --retry 2 --connect-timeout 20 --max-time 180 'https://download.qemu.org/qemu-8.2.2.tar.xz' --output .scratch/cre-mips-source/qemu-8.2.2.tar.xz
+          test "$(stat -c '%s' .scratch/cre-mips-source/qemu-8.2.2.tar.xz)" -eq 129398020
+          echo '847346c1b82c1a54b2c38f6edbd85549edeb17430b7d4d3da12620e2962bc4f3  .scratch/cre-mips-source/qemu-8.2.2.tar.xz' | sha256sum --check
+          tar --extract --xz --file .scratch/cre-mips-source/qemu-8.2.2.tar.xz --directory .scratch/cre-mips-source --no-same-owner
+          cd .scratch/cre-mips-source/qemu-8.2.2
+          ./configure --target-list=mips-linux-user,mipsel-linux-user --enable-plugins --disable-system --disable-docs --disable-tools --disable-guest-agent --disable-sdl --disable-gtk --disable-werror
+          ninja -C build -j 2 qemu-mips qemu-mipsel
+          test -x build/qemu-mips
+          test -x build/qemu-mipsel
+          build/qemu-mips --version
+          test "$(build/qemu-mips --version | head -n 1 | grep -c '8.2.2')" -eq 1
+          printf 'CRE_R2_QEMU822_MIPS_PLUGIN_BUILD_PASS\n'
+      - name: Native QEMU/GDB/TCG cross-vantage and wrong-binding/endian tests
+        run: |
+          set -euo pipefail
+          umask 077
+          export PATH="$GITHUB_WORKSPACE/.scratch/cre-mips-source/qemu-8.2.2/build:$PATH"
+          test "$(command -v qemu-mips)" = "$GITHUB_WORKSPACE/.scratch/cre-mips-source/qemu-8.2.2/build/qemu-mips"
           mkdir -p .scratch/cre-mips-tcg
           python3 qualification/fixtures/rdte/cre-mips/mips_tcg_vantage.py native --receipt .scratch/cre-mips-tcg/receipt.json
           python3 - <<'PY'
@@ -75,12 +94,12 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          p = Path(".scratch/cre-mips-tcg/receipt.json")
+          p=Path(".scratch/cre-mips-tcg/receipt.json")
           if not p.exists():
               print("CRE_R2_DIAGNOSTIC=RECEIPT_ABSENT")
           else:
-              d = json.loads(p.read_text())
-              print("CRE_R2_DIAGNOSTIC=" + json.dumps({k: d.get(k, "UNKNOWN") for k in ("status", "errorClass", "failureCode", "claimCeiling")}, sort_keys=True))
+              d=json.loads(p.read_text())
+              print("CRE_R2_DIAGNOSTIC="+json.dumps({k:d.get(k,"UNKNOWN") for k in ("status","errorClass","failureCode","claimCeiling")},sort_keys=True))
           PY
       - name: Preserve bounded derived receipt only
         if: always()
@@ -90,6 +109,6 @@ jobs:
           path: .scratch/cre-mips-tcg/receipt.json
           retention-days: 7
           if-no-files-found: warn
-      - name: Retire local scratch receipt
+      - name: Retire source build and receipt scratch
         if: always()
-        run: rm -rf .scratch/cre-mips-tcg
+        run: rm -rf .scratch/cre-mips-source .scratch/cre-mips-tcg
