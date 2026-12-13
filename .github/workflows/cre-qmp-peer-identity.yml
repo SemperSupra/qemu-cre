@@ -1,0 +1,60 @@
+name: CRE R7 QMP same-connection peer and process identity
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cre-qmp-peer-identity.yml'
+      - 'pkg/qmpobs/**'
+      - 'pkg/qmpbind/**'
+      - 'cmd/crebind/**'
+      - 'qualification/qmp/peer_binding_native.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-peer-negatives:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Go peer identity and malformed-peer negatives
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go test -count=1 -race -v ./pkg/qmpbind ./pkg/qmpobs
+          go vet ./pkg/qmpbind ./pkg/qmpobs ./cmd/crebind ./cmd/creqmp
+          bash -n qualification/qmp/peer_binding_native.sh
+
+  native-peer-binding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install public stock QEMU host emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          qemu-system-x86_64 --version
+      - name: Bind exact peer PID incarnation executable and socket inode on one QMP connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash qualification/qmp/peer_binding_native.sh out/cre-qmp-r7
+      - name: Preserve actual observer records and first-failure evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cre-qmp-r7-native-original
+          path: out/cre-qmp-r7/
+          retention-days: 7
+          if-no-files-found: warn
