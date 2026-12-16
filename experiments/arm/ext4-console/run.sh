@@ -19,5 +19,5 @@ echo "$base" > evidence/builder.txt
 timeout 240 docker run --rm --cpus=2 --memory=2g --pids-limit=384 \
     --mount "type=bind,source=$PWD,target=/out" -i "$base" bash -s < "$here/build-root.sh"
 export PYTHONDONTWRITEBYTECODE=1
-timeout 340 python3 -u "$here/boot.py" "$1"
+timeout 460 python3 -u "$here/boot.py" "$1"
 python3 "$here/verify.py" "$1" evidence

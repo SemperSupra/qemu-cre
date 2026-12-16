@@ -23,3 +23,15 @@ multithreaded TCG, no network and no device passthrough. Each data arm must
 reach a serial prompt before quit. QMP and host prefix hashes bound when
 serial data was available. No authenticated session, private target, reset
 correlation, hardware fidelity or integrated CRE acceptance is claimed.
+
+For Pi 3B, install device-tree-compiler. A 90-second original-tree launch
+precedes the other three launches. Only on those three, fdtput disables
+the Bluetooth child of the PL011. Sorted DTS comparisons must show just
+that property change. The two attached tree variants reuse the same
+snapshot backing file, kernel and arguments except the DTB path. Compare
+the serial bus child, /dev and sysfs, generated unit, banner and prompt.
+This changes availability of the UART and makes no Bluetooth fidelity
+claim. The observer reads those indicators from a basic.target service
+and writes directly to /dev/console. No getty is forced. The original
+tree is expected to register a serial child without a userspace tty.
+This bounded observation does not rule out a later transition.

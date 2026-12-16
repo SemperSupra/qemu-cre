@@ -13,7 +13,7 @@ touch /empty
 apt-get -o APT::Architecture=armhf -o Dir::State::status=/empty \
   -o Dir::Cache::archives=/pkgs -o Acquire::Retries=2 \
   --download-only -y --no-install-recommends install \
-  base-files base-passwd bash dash coreutils systemd systemd-sysv \
+  base-files base-passwd libc-bin bash dash coreutils systemd systemd-sysv \
   udev util-linux login libpam-systemd dbus kmod mount procps hostname
 cd /pkgs
 sha256sum *.deb > /out/evidence/packages.sha256
@@ -30,6 +30,16 @@ for p in bin sbin lib; do
 done
 mkdir -p dev proc sys run root tmp var/tmp etc/systemd/system/multi-user.target.wants
 chmod 1777 tmp var/tmp
+test -x usr/sbin/ldconfig
+if test -d var/run && ! test -L var/run; then mv var/run /unused-run; fi
+ln -sfn /run var/run
+# Debian's merged bin and sbin tree
+if ! test -L usr/sbin; then
+    cp -an usr/sbin/. usr/bin/
+    mv usr/sbin /unmerged-usrsbin
+    ln -s bin usr/sbin
+fi
+test -x usr/sbin/ldconfig
 test -x usr/lib/systemd/systemd
 test -x usr/lib/systemd/system-generators/systemd-getty-generator
 test -x usr/sbin/agetty
@@ -50,17 +60,33 @@ Description=Read boot identity and generated serial unit names
 After=basic.target
 [Service]
 Type=oneshot
-StandardOutput=kmsg
+StandardOutput=null
 ExecStart=/bin/sh /usr/lib/cre-observe
 UNIT
 ln -s ../cre-observe.service etc/systemd/system/multi-user.target.wants/cre-observe.service
 cat > usr/lib/cre-observe <<'OBSERVER'
 set -eu
+exec > /dev/console
 . /usr/lib/os-release
 echo "CRE_ROOT id=$ID version=$VERSION_ID machine=$(uname -m)"
+read -r active < /sys/class/tty/console/active
+echo "CRE_ACTIVE $active"
+for tty in ttyAMA0 ttyAMA1; do
+    c=0
+    s=0
+    if test -c "/dev/$tty"; then c=1; fi
+    if test -f "/sys/class/tty/$tty/dev"; then s=1; fi
+    echo "CRE_TTY $tty dev=$c sys=$s"
+done
+for child in /sys/bus/serial/devices/serial*/of_node/compatible; do
+    if test -f "$child"; then
+        echo "CRE_CHILD $child $(tr '\000' ' ' < "$child")"
+    fi
+done
 for service in /run/systemd/generator*/getty.target.wants/serial-getty@*.service; do
     if test -L "$service"; then echo "CRE_UNIT ${service##*/}"; fi
 done
+echo CRE_OBSERVED
 OBSERVER
 # ext4 starts at 4 MiB inside a 512 MiB file. MBR is written by the host.
 truncate -s 512M /out/card.raw

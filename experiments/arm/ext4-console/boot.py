@@ -6,6 +6,7 @@ import json
 import struct
 import sys
 import time
+from tree_case import create
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linux-sd-read"))
 from linux_sd import load_assets, run_capture, launch_args, OUT, digest
@@ -32,11 +33,18 @@ def prepare(board):
     sha = card_hash()
     pins = dict(board=board, assets=assets, card=sha, userland="Debian trixie armhf",
                 packages=digest((OUT / "packages.sha256").read_bytes()))
+    if board == "raspi3b":
+        pins["derived"] = create()
     (OUT / "inputs.json").write_text(json.dumps(pins, indent=2))
     return sha
 
 
-def args_for(board, attached):
+def cases(board):
+    return (("original",) if board == "raspi3b" else ()) + ("data1", "absent", "data2")
+
+
+def args_for(board, case):
+    attached = case != "absent"
     args = launch_args(board)
     pos = args.index("-initrd")
     del args[pos:pos+2]
@@ -44,13 +52,15 @@ def args_for(board, attached):
     args[-1] = args[-1].split(" rdinit=")[0] + (
         " root=/dev/mmcblk0p2 rootfstype=ext4 rootwait ro loglevel=7"
         " panic=0 systemd.log_target=console systemd.show_status=no dwc_otg.fiq_fsm_enable=0")
+    if board == "raspi3b" and case != "original":
+        args[args.index("-dtb")+1] = "../../pl011.dtb"
     if attached:
         args += ["-drive", "file=../../card.raw,if=sd,format=raw,snapshot=on"]
     return args
 
 
-def sample(dest, record, attached):
-    deadline = time.monotonic() + (130 if attached else 20)
+def sample(dest, record, case):
+    deadline = time.monotonic() + {"absent":20, "original":90}.get(case,130)
     offsets = [0, 0]
     while True:
         prompt = False
@@ -74,19 +84,17 @@ def sample(dest, record, attached):
 
 def run(board):
     identity = prepare(board)
-    for case in ("data1", "absent", "data2"):
+    for case in cases(board):
         dest = OUT / case
-        attached = case != "absent"
-        run_capture(args_for(board, attached), dest,
-                    lambda record, size: sample(dest, record, attached), cpu_inventory=True)
+        run_capture(args_for(board, case), dest,
+                    lambda record, size: sample(dest, record, case), cpu_inventory=True)
         after = card_hash()
         (dest / "after.sha256").write_text(after + "\n")
         if after != identity:
             raise ValueError("disposable image changed")
         raw = (dest / "uart0").read_bytes()
         print(case, len(raw), raw[-1400:])
-        if attached and b"crearm login:" not in raw:
-            raise TimeoutError("no pre-input prompt")
+
 
 
 if __name__ == "__main__":

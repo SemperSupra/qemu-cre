@@ -23,7 +23,7 @@ jobs:
       - name: Install stock system emulation
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          sudo apt-get install -y --no-install-recommends qemu-system-arm device-tree-compiler
       - name: Build a disposable armhf root and boot with QMP
         run: bash experiments/arm/ext4-console/run.sh ${{ matrix.board }}
       - name: Read first failure
