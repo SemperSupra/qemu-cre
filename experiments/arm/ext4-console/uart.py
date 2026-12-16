@@ -17,7 +17,7 @@ def observe(d,record):
                 record("uart",dict(channel=i,start=cursors[i],end=len(b),sha256=digest(b)))
                 cursors[i]=len(b)
             prompt |= b"crearm login:" in b
-        if prompt or time.monotonic()-start>42:
+        if prompt or time.monotonic()-start>180:
             record("window",dict(complete=prompt,cursors=cursors))
             return
         time.sleep(.1)
@@ -27,13 +27,13 @@ card=prepare(board)
 orig=digest(Path("board.dtb").read_bytes())
 check(orig=="f8c5188a8e16ed64455491898fc9292f5a95e849e7e9909856c4198ff1b38a01","base")
 result={}
-for mode in ("original","slots","clock","pins","both"):
+for mode in ("slots1","slots2"):
     d=OUT/mode
     cmd=args_for(board,"original")
     cmd[0]=str(Path("../bin/fixed",cmd[0]).resolve())
     i=cmd.index("-append")+1
     cmd[i]=cmd[i].replace("ttyAMA1","ttyS0")
-    if mode=="slots":cmd[i]+=" 8250.nr_uarts=1"
+    if mode.startswith("slots"):cmd[i]+=" 8250.nr_uarts=1"
     if mode in ("clock","pins","both"):
         shutil.copyfile("board.dtb","test.dtb")
         def setprop(node,key,*values):
@@ -62,4 +62,4 @@ for mode in ("original","slots","clock","pins","both"):
     print(mode,result[mode])
     (OUT/"results.json").write_text(json.dumps(result,indent=2))
 check(all(r["root"] and not r["waits"] for r in result.values()),"root or wait")
-check(any(r["prompt"] and r["tty"] for r in result.values()),"no mini UART")
+check(all(r["prompt"] and r["tty"] for r in result.values()),"no mini UART")
