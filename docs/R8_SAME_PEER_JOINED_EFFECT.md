@@ -47,3 +47,51 @@ and reads at most one byte past each limit (65,536 bytes per JSON file and
 The CLI tests use synthetic files and a local stand-in for the probe process.
 They establish replay consistency only. Native qualification requires separate
 run and artifact evidence for the tested revision.
+
+## Optional Linux phase observer
+
+The public native job starts a separate Python process with a prebuilt
+`crebind` from the same checkout. The producer waits at each step until that
+process has sampled the live host file through one open descriptor. The
+observer checks its device and inode against the path on every sample.
+The host file and process state must match at both ends of each interval.
+
+| Phase | Host bytes | QEMU process | Additional QMP connection |
+| --- | --- | --- | --- |
+| Before QTest | Empty | Live | Yes |
+| After wrong port | Empty | Live | No |
+| After expected write | CRE | Live | Yes |
+| After reaping | CRE | Exited | No |
+
+The observer opens a Linux pidfd before the first sample, checks the process
+parent and reads start ticks and executable digest from procfs. Both additional
+QMP reads must match the corresponding original peer files byte for byte.
+Equal pre/post bytes are valid. Each occurrence digest includes the session,
+checkout, runner coordinates, sample phase, file identity, process state and
+clock readings. The observer uses a local monotonic clock for order and an
+unverified wall clock for comparison with the job log.
+
+Run the offline controls on Linux with Python 3.11 or newer.
+
+```bash
+python3 -I -B qualification/qmp/test_phases.py
+python3 -I -B -O qualification/qmp/test_phases.py
+```
+
+The optional native flag `--observer-probe` takes the absolute path to the
+built probe. Use a fresh output directory. In addition to the R8 files, retain
+`phase-witness.json`, `observer-pre.json` and `observer-post.json`. To replay
+offline, obtain the run ID, attempt and actual checkout commit from the
+provider and the observer executable digest from the build log.
+
+```bash
+python3 -I -B qualification/qmp/verify_phases.py --directory out/cre-qmp-bound \
+  --run-id "$RUN_ID" --attempt "$ATTEMPT" --checkout "$CHECKOUT" \
+  --probe-sha256 "$PROBE_SHA256"
+```
+
+The observer and producer share a host and Go probe implementation. A digest
+can detect changes against retained records. It cannot authenticate the
+source of a replacement set of records. Four samples do not establish the
+file contents between samples. A pidfd covers only the immediate process.
+These checks grant no assignment, authorization or workspace connection.
