@@ -313,19 +313,21 @@ def run_native(out):
                     for i, command in enumerate(COMMANDS[1:], 1):
                         trace.append(send_qtest(sock, command))
                         wait_effect(debugcon, EXPECTED[:i])
-                peer_post, peer_post_raw = probe_peer(qmp, host)
-                validate_peer(peer_post,host,qmp_result)
-                if peer_pre["socket_inode"]!=peer_post["socket_inode"]:
-                    raise RuntimeError("socket replaced during QTest effect")
-                if peer_pre["boot_id"]!=peer_post["boot_id"]:
-                    raise RuntimeError("host reboot during experiment")
-                if proc_ticks(process.pid) != host["start_ticks"]:
-                    raise RuntimeError("QEMU process incarnation changed")
-                process.terminate()  # only this Popen-owned process
-                host["returncode"] = process.wait(timeout=10)
-                host["reaped"] = True
-                if host["returncode"] not in (0, -15):
-                    raise RuntimeError("unexpected host process exit")
+                    # Keep QTest open through child exit. Closing the client first
+                    # can produce two CLOSED events in QEMU 8.2.2's trace.
+                    peer_post, peer_post_raw = probe_peer(qmp, host)
+                    validate_peer(peer_post,host,qmp_result)
+                    if peer_pre["socket_inode"]!=peer_post["socket_inode"]:
+                        raise RuntimeError("socket replaced during QTest effect")
+                    if peer_pre["boot_id"]!=peer_post["boot_id"]:
+                        raise RuntimeError("host reboot during experiment")
+                    if proc_ticks(process.pid) != host["start_ticks"]:
+                        raise RuntimeError("QEMU process incarnation changed")
+                    process.terminate()  # only this Popen-owned process
+                    host["returncode"] = process.wait(timeout=10)
+                    host["reaped"] = True
+                    if host["returncode"] not in (0, -15):
+                        raise RuntimeError("unexpected host process exit")
                 actual = raw_bytes(debugcon)
                 receipt = {"schema": SCHEMA, "scope": "PUBLIC_SYNTHETIC_GUESTLESS_Q35",
                            "session": session, "qmp": qmp_result,
