@@ -7,7 +7,7 @@ def edit(path, old, new):
     if s.count(old)!=1: raise ValueError(old)
     p.write_text(s.replace(old,new))
 shutil.copyfile(Path(__file__).with_name("probe.h"),"hw/sd/cre-probe.h")
-edit("include/hw/sd/sdhci.h","    bool sdma_boundary_paused;","    bool trial;\n    uint8_t trial_state, trial_bus, trial_enable;\n    bool sdma_boundary_paused;")
+edit("include/hw/sd/sdhci.h","    bool sdma_boundary_paused;","    bool trial;\n    uint8_t trial_state, trial_bus, trial_enable, trial_delay;\n    bool sdma_boundary_paused;")
 edit("hw/gpio/bcm2835_gpio.c","        host->clkcon = clock_before_route;",'''        host->clkcon = clock_before_route;
         host->trial = g_strcmp0(g_getenv("CRE_SDIO"), "1") == 0;
         host->trial_state = host->trial_bus = host->trial_enable = 0;''')

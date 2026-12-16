@@ -12,9 +12,14 @@ static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
     };
     uint32_t arg=r->arg, val=0, a=(arg>>9)&0x1ffff;
     bool write=arg>>31;
+    const char *fault = g_getenv("CRE_FAULT");
+    bool active = fault && g_file_test("work/fault", G_FILE_TEST_EXISTS);
+    if (active && !strcmp(fault,"silence")) {
+        return 0;
+    }
     switch (r->cmd) {
     case 0:
-        s->trial_state=s->trial_bus=s->trial_enable=0;
+        s->trial_state=s->trial_bus=s->trial_enable=s->trial_delay=0;
         return 0;
     case 5:
         val=0x10ff8000;
@@ -37,12 +42,23 @@ static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
         if ((arg>>28)&7) {
             val=0x200;
         } else if (a==6 && write && (arg&8)) {
-            s->trial_state=s->trial_bus=s->trial_enable=0;
+            s->trial_state=s->trial_bus=s->trial_enable=s->trial_delay=0;
         } else if (s->trial_state!=3) {
             return 0;
         } else if (a==2 || a==3) {
-            if (write && a==2) { s->trial_enable=arg&2; }
+            if (write && a==2) {
+                s->trial_enable=arg&2;
+                s->trial_delay=(active && !strcmp(fault,"delay") && (arg&2)) ? 3 : 0;
+            }
             val=s->trial_enable;
+            if (a==3 && !write && val) {
+                if (active && !strcmp(fault,"stuck")) {
+                    val=0;
+                } else if (s->trial_delay) {
+                    s->trial_delay--;
+                    val=0;
+                }
+            }
         } else if (a==7) {
             if (write) { s->trial_bus=arg&0x80; }
             val=s->trial_bus;
