@@ -134,5 +134,15 @@ else:
             f.truncate(8<<20)
     args=args_for("raspi3b","original" if mode=="blank" else "absent")
     args[args.index("-dtb")+1]="../../board.dtb"
+    if mode=="secondary":
+        import shutil,difflib
+        shutil.copyfile("board.dtb","one.dtb")
+        subprocess.run(["fdtput","-t","s","one.dtb","/soc/mmc@7e202000","status","disabled"],check=True)
+        a,b=[subprocess.check_output(["dtc","-qqq","-I","dtb","-O","dts","-s",f],text=True).splitlines() for f in ("board.dtb","one.dtb")]
+        delta=list(difflib.unified_diff(a,b,lineterm=""))
+        if [x[1:].strip() for x in delta[2:] if x.startswith(("+","-"))]!=['status = "okay";','status = "disabled";']:
+            raise ValueError(delta[:20])
+        (OUT/"change.json").write_text(json.dumps(dict(delta=delta,sha256=digest(Path("one.dtb").read_bytes()))))
+        args[args.index("-dtb")+1]="../../one.dtb"
     args[args.index("-append")+1]+=" trace_event=mmc:mmc_request_start,mmc:mmc_request_done tp_printk"
     run_capture(args+trace,OUT/"guest",observe,cpu_inventory=True)

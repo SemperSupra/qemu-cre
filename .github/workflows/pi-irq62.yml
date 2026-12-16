@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [route, empty, absent, repeat]
+        mode: [both, secondary]
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          sudo apt-get install -y --no-install-recommends qemu-system-arm device-tree-compiler
           mkdir evidence
           git rev-parse HEAD > evidence/source.txt
           qemu-system-aarch64 --version > evidence/version
