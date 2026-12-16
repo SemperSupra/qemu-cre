@@ -12,12 +12,23 @@ EMULATORS = {"raspi2b": "qemu-system-arm", "raspi3b": "qemu-system-aarch64"}
 
 
 def capture(board, dest):
-    dest.mkdir()
     cmd = [EMULATORS[board], "-machine", board, "-accel", "tcg", "-m", "1G",
            "-display", "none", "-nic", "none", "-monitor", "none", "-S",
            "-kernel", "../guest.bin", "-serial", "file:uart0", "-serial", "file:uart1",
            "-qmp", "stdio", "-d", "exec,nochain,in_asm",
            "-dfilter", "0x10000..0x100ff,0x80000..0x800ff", "-D", "tcg.log"]
+    def observe(record, size):
+        deadline = time.monotonic() + 5
+        while size() < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        record("after_bytes", size())
+
+    run_capture(cmd, dest, observe)
+
+
+def run_capture(cmd, dest, observe):
+    """Run a local fixed fixture and sample both sides of the running window."""
+    dest.mkdir()
     (dest / "argv.json").write_text(json.dumps(cmd) + "\n")
     with (dest / "qmp.jsonl").open("x") as tape, (dest / "stderr").open("xb") as err, \
             selectors.DefaultSelector() as sel, subprocess.Popen(
@@ -65,10 +76,7 @@ def capture(board, dest):
             send("query-status", 2)
             record("before_bytes", size())
             send("cont", 3)
-            deadline = time.monotonic() + 5
-            while size() < 2 and time.monotonic() < deadline:
-                time.sleep(0.01)
-            record("after_bytes", size())
+            observe(record, size)
             send("query-status", 4)
             send("quit", 5)
             record("exit", proc.wait(timeout=5))
