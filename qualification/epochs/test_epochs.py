@@ -55,6 +55,14 @@ def fixture(seed):
 
 
 class Epochs(unittest.TestCase):
+    def test_fresh_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out" / "panel"
+            e.prepare_output(out)
+            self.assertTrue(out.is_dir())
+            with self.assertRaises(FileExistsError):
+                e.prepare_output(out)
+
     def test_schedules(self):
         for seed in (1, 2):
             rows, port = fixture(seed)

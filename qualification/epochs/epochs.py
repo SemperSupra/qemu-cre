@@ -78,8 +78,12 @@ def drive(fd, child, seed, dest):
         record(dest / "epochs.json", records)
 
 
+def prepare_output(dest):
+    dest.mkdir(parents=True, exist_ok=False)
+
+
 def guest(binary, rom, seed, dest, probe):
-    dest.mkdir()
+    prepare_output(dest)
     with tempfile.TemporaryDirectory(prefix="cre-case-") as tmp, \
             (dest / "stderr.txt").open("wb") as err:
         root = Path(tmp)
