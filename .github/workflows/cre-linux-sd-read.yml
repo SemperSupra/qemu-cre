@@ -1,4 +1,4 @@
-name: Linux ARM SD read and scheduler controls
+name: ARM Linux same-host execution mode comparison
 on:
   push:
     branches: [rdte/linux-sd-read-witness-20261216]
@@ -10,12 +10,6 @@ permissions:
   contents: read
 jobs:
   sd:
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [single, multi, onecpu]
-    env:
-      SD_TRIAL: ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -26,8 +20,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-arm gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-      - name: Run data, absent and data from fresh processes
-        run: bash experiments/arm/linux-sd-read/run.sh raspi2b
+      - name: Compare two default launches against explicit TCG modes
+        run: bash experiments/arm/linux-sd-read/run.sh raspi2b paired
       - name: Retain diagnostic tail on failure
         if: failure()
         run: |
@@ -38,7 +32,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: linux-sd-${{ matrix.mode }}-raspi2b
+          name: linux-sd-paired-raspi2b
           path: build/evidence/
           retention-days: 14
           if-no-files-found: warn

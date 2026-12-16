@@ -71,8 +71,8 @@ def prepare(board):
     return identity
 
 
-def sample(dest, record):
-    deadline = time.monotonic() + 120
+def sample(dest, record, seconds=120):
+    deadline = time.monotonic() + seconds
     cursors = [0, 0]
     while True:
         complete = False
@@ -94,21 +94,25 @@ def sample(dest, record):
         time.sleep(0.05)
 
 
+def launch_args(board):
+    tty = "ttyAMA0" if board == "raspi2b" else "ttyAMA1"
+    return [EMULATORS[board], "-machine", board, "-m", "1G", "-accel", "tcg,thread=single",
+                "-S", "-display", "none", "-nic", "none", "-monitor", "none", "-qmp", "stdio",
+                "-serial", "file:uart0", "-serial", "file:uart1", "-kernel", "../../kernel",
+                "-dtb", "../../board.dtb", "-initrd", "../../initrd", "-append",
+                "earlycon=pl011,mmio32,0x3f201000 console=" + tty +
+                ",115200 rdinit=/init loglevel=7 panic=0 dwc_otg.fiq_fsm_enable=0"]
+
+
 def run(board):
     mode = os.environ.get("SD_TRIAL", "single")
     if mode not in ("single", "multi", "onecpu"):
         raise ValueError("unrecognized trial")
     (OUT / "trial.txt").write_text(mode + "\n")
     identity = prepare(board)
-    tty = "ttyAMA0" if board == "raspi2b" else "ttyAMA1"
     for case in ("data1", "absent", "data2"):
         dest = OUT / case
-        args = [EMULATORS[board], "-machine", board, "-m", "1G", "-accel", "tcg,thread=single",
-                "-S", "-display", "none", "-nic", "none", "-monitor", "none", "-qmp", "stdio",
-                "-serial", "file:uart0", "-serial", "file:uart1", "-kernel", "../../kernel",
-                "-dtb", "../../board.dtb", "-initrd", "../../initrd", "-append",
-                "earlycon=pl011,mmio32,0x3f201000 console=" + tty +
-                ",115200 rdinit=/init loglevel=7 panic=0 dwc_otg.fiq_fsm_enable=0"]
+        args = launch_args(board)
         if mode == "multi":
             args[args.index("tcg,thread=single")] = "tcg,thread=multi"
         if mode == "onecpu":

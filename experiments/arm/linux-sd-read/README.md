@@ -47,3 +47,16 @@ same guest. The latter does not qualify four-CPU operation. An incomplete
 first observation ends that arm. Only a full three-case arm can pass.
 The retained command line and boot log identify the trial. A timeout is
 a bounded lack of evidence. It does not identify a failed device.
+
+## Same-host ARMv7 control
+
+Use `bash experiments/arm/linux-sd-read/run.sh raspi2b paired` on a fresh
+checkout. This compares default, explicit single, explicit multi and default
+again on one host. It measures the number of distinct host thread IDs from
+QMP query-cpus-fast for the four virtual CPUs before each continue. The
+48-second window matches the earlier short trial. It does not substitute for
+the three-case absent-card protocol. From a disposable artifact copy run
+`python3 experiments/arm/linux-sd-read/paired.py DIR`. A bounded missing
+report is retained as NO_COMPLETE_REPORT with exit 2, even if other modes
+passed. Compare paired.json, QMP captures and the original UARTs per case.
+Do not infer the effective default from an omitted command-line option.

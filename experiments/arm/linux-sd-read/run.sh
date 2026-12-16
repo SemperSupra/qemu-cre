@@ -16,5 +16,10 @@ git rev-parse HEAD > evidence/source.txt
 sha256sum "$(command -v "$q")" >> evidence/tools.txt
 "$triplet-gcc" --version >> evidence/tools.txt
 "$triplet-gcc" -static -O2 -Wall -Wextra -Werror -o init "$source_dir/init.c"
+if [[ "${2-}" == paired ]]; then
+    test "$1" = raspi2b
+    timeout 380 python3 -u "$source_dir/paired.py" run
+    exit 0
+fi
 timeout 470 python3 -u "$source_dir/linux_sd.py" "$1"
 python3 "$source_dir/verify_sd.py" "$1" evidence

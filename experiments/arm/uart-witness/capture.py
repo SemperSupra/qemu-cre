@@ -26,7 +26,7 @@ def capture(board, dest):
     run_capture(cmd, dest, observe)
 
 
-def run_capture(cmd, dest, observe):
+def run_capture(cmd, dest, observe, *, cpu_inventory=False):
     """Run a local fixed fixture and sample both sides of the running window."""
     dest.mkdir()
     (dest / "argv.json").write_text(json.dumps(cmd) + "\n")
@@ -74,6 +74,8 @@ def run_capture(cmd, dest, observe):
                 raise ValueError("greeting")
             send("qmp_capabilities", 1)
             send("query-status", 2)
+            if cpu_inventory:
+                send("query-cpus-fast", 6)
             record("before_bytes", size())
             send("cont", 3)
             observe(record, size)
