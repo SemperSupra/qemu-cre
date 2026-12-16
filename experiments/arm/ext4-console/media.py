@@ -113,6 +113,9 @@ def run(board,profile):
             else:
                 put(H+0x34,0x100c1)
                 put(H+0x38,0x100c1)
+                check(sample("power_insert")[1:3]==[64,IRQ],"initial insertion")
+                clear()
+                check(sample("pre_eject")[1:3]==[0,0],"baseline")
                 qmp("eject",device="card",force=True)
                 check(sample("out")[:3]==[3,128,IRQ] and not read(H+0x24)&65536,"ejection")
                 clear()
