@@ -35,3 +35,17 @@ claim. The observer reads those indicators from a basic.target service
 and writes directly to /dev/console. No getty is forced. The original
 tree is expected to register a serial child without a userspace tty.
 This bounded observation does not rule out a later transition.
+
+Version 2 adds an observer that runs the packaged getty generator with the
+original arguments, reports its exit and output links to the console and
+returns its exit code. This is an instrumented profile. The later service
+also records actual MMC paths. For the original Pi 3B tree expect no
+generated serial link. For the exposed PL011 expect exactly one matching
+link plus a later tty, unit and banner. A separately identified mmc1 IRQ
+timeout holds the combined result with exit 2 even when the console
+experiment completes. Unknown and root-controller timeouts always fail.
+Review device warnings even on a completed console control. This exercise
+does not qualify the other peripherals. For recorded service-only samples
+of the previous revision, call replay(board, path, early=False) on the
+original observation directory. The regular CLI always requires the new
+instrumented profile.

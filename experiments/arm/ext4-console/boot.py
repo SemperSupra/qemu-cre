@@ -31,7 +31,7 @@ def prepare(board):
         f.seek(510)
         f.write(b"\x55\xaa")
     sha = card_hash()
-    pins = dict(board=board, assets=assets, card=sha, userland="Debian trixie armhf",
+    pins = dict(board=board, generator_observer=True, assets=assets, card=sha, userland="Debian trixie armhf",
                 packages=digest((OUT / "packages.sha256").read_bytes()))
     if board == "raspi3b":
         pins["derived"] = create()

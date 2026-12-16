@@ -54,6 +54,27 @@ printf 'crearm\n' > etc/hostname
 printf '/dev/mmcblk0p2 / ext4 defaults 0 0\n' > etc/fstab
 # A fixed synthetic ID avoids interactive first-boot setup.
 printf 'a8857990f6d541c69860144aa9a226fd\n' > etc/machine-id
+# Preserve argv, environment and exit of the packaged generator. Only
+# observe its output directories. Do not populate or remove unit links.
+mkdir -p etc/systemd/system-generators
+cat > etc/systemd/system-generators/systemd-getty-generator <<'GENERATOR'
+#!/bin/sh
+echo "CRE_GEN_BEGIN argc=$#" > /dev/console
+/usr/lib/systemd/system-generators/systemd-getty-generator "$@"
+rc=$?
+links=0
+for dir in "$@"; do
+    for link in "$dir"/getty.target.wants/serial-getty@*.service; do
+        if test -L "$link"; then
+            links=$((links+1))
+            echo "CRE_GEN_LINK ${link##*/}" > /dev/console
+        fi
+    done
+done
+echo "CRE_GEN_END rc=$rc links=$links" > /dev/console
+exit "$rc"
+GENERATOR
+chmod 0755 etc/systemd/system-generators/systemd-getty-generator
 cat > etc/systemd/system/cre-observe.service <<'UNIT'
 [Unit]
 Description=Read boot identity and generated serial unit names
@@ -77,6 +98,11 @@ for tty in ttyAMA0 ttyAMA1; do
     if test -c "/dev/$tty"; then c=1; fi
     if test -f "/sys/class/tty/$tty/dev"; then s=1; fi
     echo "CRE_TTY $tty dev=$c sys=$s"
+done
+for host in /sys/class/mmc_host/mmc*; do
+    if test -L "$host"; then
+        echo "CRE_MMC ${host##*/} $(readlink -f "$host")"
+    fi
 done
 for child in /sys/bus/serial/devices/serial*/of_node/compatible; do
     if test -f "$child"; then
