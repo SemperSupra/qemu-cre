@@ -35,3 +35,15 @@ claims, repeated epochs, changed read results and missing exit. Each release
 decision remains with the owning project. Only a pinned passing run plus
 original evidence review qualifies this public synthetic configuration.
 It does not establish a distribution boot, login, hardware or DMA fidelity.
+
+## Pi 2B time and scheduling comparison
+
+The first 48-second run stopped before the first guest report even with
+the card omitted. This successor sets a 120-second limit for each guest.
+The three named trials use `SD_TRIAL=single` (original single-thread TCG),
+`multi` (multi-thread TCG) and `onecpu` (single-thread TCG with only one
+online Linux CPU via `maxcpus=1`). These are diagnostic variants of the
+same guest. The latter does not qualify four-CPU operation. An incomplete
+first observation ends that arm. Only a full three-case arm can pass.
+The retained command line and boot log identify the trial. A timeout is
+a bounded lack of evidence. It does not identify a failed device.

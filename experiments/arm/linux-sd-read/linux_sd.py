@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import struct
@@ -71,7 +72,7 @@ def prepare(board):
 
 
 def sample(dest, record):
-    deadline = time.monotonic() + 48
+    deadline = time.monotonic() + 120
     cursors = [0, 0]
     while True:
         complete = False
@@ -89,11 +90,15 @@ def sample(dest, record):
                 complete = True
         if complete or time.monotonic() >= deadline:
             record("window", dict(complete=complete, cursors=cursors))
-            return
+            return complete
         time.sleep(0.05)
 
 
 def run(board):
+    mode = os.environ.get("SD_TRIAL", "single")
+    if mode not in ("single", "multi", "onecpu"):
+        raise ValueError("unrecognized trial")
+    (OUT / "trial.txt").write_text(mode + "\n")
     identity = prepare(board)
     tty = "ttyAMA0" if board == "raspi2b" else "ttyAMA1"
     for case in ("data1", "absent", "data2"):
@@ -104,15 +109,22 @@ def run(board):
                 "-dtb", "../../board.dtb", "-initrd", "../../initrd", "-append",
                 "earlycon=pl011,mmio32,0x3f201000 console=" + tty +
                 ",115200 rdinit=/init loglevel=7 panic=0 dwc_otg.fiq_fsm_enable=0"]
+        if mode == "multi":
+            args[args.index("tcg,thread=single")] = "tcg,thread=multi"
+        if mode == "onecpu":
+            args[-1] += " maxcpus=1"
         if case != "absent":
             args += ["-drive", "file=../../card.raw,if=sd,format=raw,snapshot=on"]
-        run_capture(args, dest, lambda record, size: sample(dest, record))
+        observed = []
+        run_capture(args, dest, lambda record, size: observed.append(sample(dest, record)))
         after = digest(Path("card.raw").read_bytes())
         (dest / "after.sha256").write_text(after + "\n")
         if after != identity:
             raise ValueError("backing changed")
         print(case, [line for n in ("uart0", "uart1") for line in (dest / n).read_bytes().splitlines()
                      if line.startswith(b"CRE_SD") or b"timeout" in line.lower()][:16])
+        if observed != [True]:
+            raise TimeoutError("no complete serial result before quit")
 
 
 if __name__ == "__main__":

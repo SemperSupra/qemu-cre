@@ -25,6 +25,8 @@ def expected_reads():
 def guest(raw, other, board, attached):
     check(raw.count(b"Linux version ") == 1 and b"CRE_SD " not in other, "epoch/channel")
     check(b"Kernel panic" not in raw and b"hardware interrupt timeout" not in raw.lower(), "kernel error")
+    if attached:
+        check(b"timeout waiting for hardware interrupt" not in raw.lower(), "IRQ timeout")
     lines = [s[7:].rstrip(b"\r").decode("ascii") for s in raw.split(b"\n")[:-1]
              if s.startswith(b"CRE_SD ")]
     check(raw.count(b"CRE_SD ") == len(lines), "partial or mixed record")
@@ -103,6 +105,8 @@ def timeline(rows, files):
 def replay(board, root):
     pins = json.loads((root / "inputs.json").read_text())
     check(pins["board"] == board, "profile")
+    mode = (root / "trial.txt").read_text().strip() if (root / "trial.txt").is_file() else "single"
+    check(mode in ("single", "multi", "onecpu"), "trial")
     result = {}
     refused = 0
     for case in ("data1", "absent", "data2"):
@@ -112,11 +116,18 @@ def replay(board, root):
         check(argv[1:3] == ["-machine", board] and argv.count("-drive") == int(attached)
               and (not attached or argv[-1] == "file=../../card.raw,if=sd,format=raw,snapshot=on")
               and (d / "after.sha256").read_text().strip() == pins["card"], "card")
+        accel = "tcg,thread=multi" if mode == "multi" else "tcg,thread=single"
+        check(argv[argv.index("-accel")+1] == accel and
+              ("maxcpus=1" in argv[argv.index("-append")+1].split()) == (mode == "onecpu"), "variant")
         rows = [json.loads(s) for s in (d / "qmp.jsonl").read_text().splitlines()]
         files = [(d / name).read_bytes() for name in ("uart0", "uart1")]
         main, aux = timeline(rows, files)
+        count = 1 if mode == "onecpu" else 4
+        check(f"smp: Brought up 1 node, {count} CPU".encode() in main, "online CPU count")
         result[case] = guest(main, aux, board, attached)
-        check(result[case] == guest(*files, board, attached), "changed after cutoff")
+        result[case]["warnings"] = [s.decode("ascii", "replace").strip() for s in main.splitlines()
+                                    if b"WARNING:" in s or b"timeout" in s.lower()][:16]
+        check(guest(main, aux, board, attached) == guest(*files, board, attached), "changed after cutoff")
         for a, b, media in [(main, aux, not attached), (main + main, aux, attached),
                             (main.split(b"CRE_SD END")[0], aux, attached),
                             (main, main, attached), (main.replace(b"READ 32 ", b"READ 31 ")
@@ -136,7 +147,7 @@ def replay(board, root):
             else:
                 raise ValueError("adverse timeline accepted")
     return {"schema": "cre.linux.sd-read/1", "board": board, "cases": result,
-            "controls_refused": refused}
+            "trial": mode, "controls_refused": refused}
 
 
 if __name__ == "__main__":
