@@ -50,7 +50,7 @@ def guest(raw, other, board, attached):
     return {"read_delta": reads, "sector_delta": sectors, "records": lines[6:9]}
 
 
-def timeline(rows, files):
+def timeline(rows, files, *, require_complete=True):
     def position(key):
         indexes = [i for i, row in enumerate(rows) if key in row]
         check(len(indexes) == 1, "unique " + key)
@@ -93,7 +93,8 @@ def timeline(rows, files):
             check(i in (before, win, len(rows)-1), "unclassified observation")
     check(seq == [(kind, i) for i in range(1, 6) for kind in ("tx", "rx")], "pair order")
     check(before == 5 and rows[before]["before_bytes"] == 0
-          and rows[win+1].get("tx") == tx[3] and rows[win]["window"]["complete"] is True
+          and rows[win+1].get("tx") == tx[3] and type(rows[win]["window"]["complete"]) is bool
+          and (not require_complete or rows[win]["window"]["complete"])
           and rows[win]["window"]["cursors"] == cursors, "cursor window")
     check([k for k, i in events] == ["RESUME", "SHUTDOWN"]
           and before + 1 < events[0][1] < win and events[1][1] > win + 3, "lifecycle")

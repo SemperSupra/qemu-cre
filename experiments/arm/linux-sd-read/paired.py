@@ -41,8 +41,8 @@ def replay(root):
         check(json.loads((case / "argv.json").read_text()) == command(mode), "guest command")
         check((case / "after.sha256").read_text().strip() == pins["card"], "backing changed")
         rows = [json.loads(s) for s in (case / "qmp.jsonl").read_text().splitlines()]
-        check(rows[5]["tx"] == {"execute": "query-cpus-fast", "id": 6}
-              and rows[6]["rx"]["id"] == 6 and all(a["ns"] < b["ns"]
+        check(type(rows[5]["tx"]["id"]) is int and rows[5]["tx"] == {"execute": "query-cpus-fast", "id": 6}
+              and type(rows[6]["rx"]["id"]) is int and rows[6]["rx"]["id"] == 6 and all(a["ns"] < b["ns"]
               for a, b in zip(rows, rows[1:])), "inventory order")
         cpus = rows[6]["rx"]["return"]
         check(sorted(c["cpu-index"] for c in cpus) == list(range(4)) and
@@ -55,7 +55,7 @@ def replay(root):
         core = rows[:5] + rows[7:]
         window = next(r for r in core if "window" in r)
         files = [(case / name).read_bytes() for name in ("uart0", "uart1")]
-        main, aux = timeline(core, files)
+        main, aux = timeline(core, files, require_complete=False)
         seconds = (window["ns"] - next(r["ns"] for r in core if r.get("rx", {}).get("id") == 3)) / 1e9
         check(b"smp: Brought up 1 node, 4 CPUs" in main, "guest SMP")
         if window["window"]["complete"]:
@@ -63,7 +63,8 @@ def replay(root):
             check(record == guest(*files, "raspi2b", True), "late change")
             verdict = "READ"
         else:
-            check(seconds >= 48 and b"CRE_SD END " not in main, "unexplained cutoff")
+            check(seconds >= 48 and b"CRE_SD END " not in main and b"CRE_SD " not in aux
+                  and main.count(b"Linux version ") == 1, "unexplained cutoff")
             verdict, record = "NO_COMPLETE_REPORT", {}
         out[mode] = dict(threads=threads, observed=verdict, elapsed_s=round(seconds, 3),
                          uart0_bytes=len(main), **record)
