@@ -7,6 +7,7 @@ claim producer authentication, guest execution or hardware fidelity.
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import tempfile
 
@@ -15,18 +16,59 @@ FILES = ("receipt.json", "qmp-observation.json",
          "qtest-transcript.json", "host-lifecycle.json",
          "peer-pre.json","peer-post.json")
 
+def same_json(a, b):
+    """Compare every decoded node independently of the producer's recursion."""
+    pending = [(a, b)]
+    while pending:
+        left, right = pending.pop()
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, dict):
+            if left.keys() != right.keys():
+                return False
+            pending.extend((value, right[key]) for key, value in left.items())
+        elif isinstance(left, list):
+            if len(left) != len(right):
+                return False
+            pending.extend(zip(left, right))
+        elif left != right:
+            return False
+    return True
+
+
+def strict_loads(text):
+    def unique_object(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate evidence key")
+        return obj
+
+    def finite_number(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite evidence number")
+        return value
+
+    return json.loads(text, object_pairs_hook=unique_object, parse_float=finite_number,
+                      parse_constant=finite_number)
+
+
+def read_evidence(path, limit):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"unavailable evidence: {path.name}")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if not raw or len(raw) > limit:
+        raise ValueError(f"invalid evidence size: {path.name}")
+    return raw
+
+
 def load(root, name):
-    f = root / name
-    if f.is_symlink() or not f.is_file() or f.stat().st_size > 65536:
-        raise ValueError(f"unavailable or unsafe evidence: {name}")
-    return json.loads(f.read_text(encoding="utf-8"))
+    return strict_loads(read_evidence(root / name, 65536).decode("utf-8"))
 
 def verify(root):
     receipt, qmp, trace, host, pre, post = [load(root, f) for f in FILES]
-    effect = root / "debugcon.bin"
-    if effect.is_symlink() or not effect.is_file() or effect.stat().st_size > 128:
-        raise ValueError("unavailable original host effect")
-    actual = effect.read_bytes()
+    actual = read_evidence(root / "debugcon.bin", 128)
     if (not isinstance(receipt, dict) or set(receipt) !=
         {"schema", "scope", "session", "qmp", "qtest", "host", "effect", "peer_pre", "peer_post"} or
         receipt["schema"] != "cre.qemu.bound-joined-io/v1" or
@@ -35,7 +77,8 @@ def verify(root):
         len(receipt["session"]) != 32 or
         any(c not in "0123456789abcdef" for c in receipt["session"])):
         raise ValueError("unrecognized envelope or identity")
-    if receipt["qmp"] != qmp or receipt["qtest"] != trace or receipt["host"] != host:
+    if (not same_json(receipt["qmp"], qmp) or not same_json(receipt["qtest"], trace)
+            or not same_json(receipt["host"], host)):
         raise ValueError("original files disagree with receipt")
     if (not isinstance(qmp, dict) or set(qmp) !=
         {"schema", "source", "running", "status", "version", "async_events",
@@ -63,7 +106,7 @@ def verify(root):
         host["descendants_confirmed_absent"] is not False or
         type(host["returncode"]) is not int or host["returncode"] not in (0, -15)):
         raise ValueError("host retirement/identity unqualified")
-    if receipt["peer_pre"] != pre or receipt["peer_post"] != post:
+    if not same_json(receipt["peer_pre"], pre) or not same_json(receipt["peer_post"], post):
         raise ValueError("original peer files differ from receipt")
     def check_peer(peer):
         keys = {"schema","peer_pid","peer_uid","peer_gid","process_start_ticks",
@@ -74,11 +117,13 @@ def verify(root):
             peer["schema"]!="cre.qmp.peer-binding/v1" or
             peer["peer_pid"]!=host["pid"] or type(peer["peer_pid"]) is not int or
             type(peer["peer_uid"]) is not int or type(peer["peer_gid"]) is not int or
+            not 0 <= peer["peer_uid"] < 2**32 or
+            not 0 <= peer["peer_gid"] < 2**32 or
             peer["process_start_ticks"]!=host["start_ticks"] or
             peer["process_executable_sha256"]!=host["binary_sha256"] or
             type(peer["socket_inode"]) is not int or peer["socket_inode"]<=0 or
             not isinstance(peer["boot_id"],str) or len(peer["boot_id"])!=36 or
-            peer["qmp"]!=qmp or peer["identity_bound"] is not True or
+            not same_json(peer["qmp"], qmp) or peer["identity_bound"] is not True or
             peer["authorization"]!="NOT_ESTABLISHED" or
             peer["workspace_connection"]!="NOT_CONNECTED" or
             peer["guest_execution"]!="NOT_OBSERVED" or
@@ -94,10 +139,10 @@ def verify(root):
     if (not isinstance(trace, list) or trace !=
         [{"command": c, "reply": "OK"} for c in commands]):
         raise ValueError("QTest causal command order disagrees")
-    if (receipt["effect"] !=
+    if (not same_json(receipt["effect"],
         {"port": 233, "wrong_port": 234, "wrong_port_no_effect": True,
          "baseline_length": 0, "bytes_length": 3,
-         "bytes_sha256": hashlib.sha256(EXPECTED).hexdigest()} or actual != EXPECTED):
+         "bytes_sha256": hashlib.sha256(EXPECTED).hexdigest()}) or actual != EXPECTED):
         raise ValueError("retained original host effect unqualified")
     return {"result": "PASS", "scope": receipt["scope"],
             "qmp_status": qmp["status"], "effect_sha256": hashlib.sha256(actual).hexdigest(),
@@ -137,7 +182,8 @@ def selftest():
                 (root/name).write_text(json.dumps(value))
             (root/"debugcon.bin").write_bytes(raw)
         write()
-        assert verify(root)["result"] == "PASS"
+        if verify(root)["result"] != "PASS":
+            raise AssertionError("independent oracle failed positive control")
         failures = 0
         for changes in [
             {"qmp-observation.json": {**qmp, "running": True}},
@@ -174,7 +220,8 @@ def selftest():
                 failures += 1
             else:
                 raise AssertionError("independent oracle accepted wrong host bytes")
-        assert failures == 22
+        if failures != 22:
+            raise AssertionError("incomplete independent negative controls")
         print(json.dumps({"result": "PASS", "independent_negative_refusals": failures}, sort_keys=True))
 
 def main():

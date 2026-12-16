@@ -22,3 +22,28 @@ The first two commands are offline, false-evidence-negative checks. Native comma
 ## Admission boundary
 
 This advances a C2-like **synthetic joined evidence mechanism** beyond R6 and R7. It **does not** close C1: no independent external executor assignment or broker grant is connected to the existing CRE workspace, and matching process identity is not authorization. It is not C3 UI/UX/API/agent runtime connectivity, C4 release, firmware emulation, device fidelity, hardware-effect verification, full descendant retirement or stock OS boot. Keep PR draft until exact native GHA, external raw artifact verifier, source rights and parent DAG are independently reviewed. EN/DE/TH and accessible human UI remain a **later actual-workspace integration** gate, not inferred from CLI JSON.
+
+## Original bytes and offline replay
+
+The revised producer saves the exact successful UTF-8 output from each peer
+probe in `peer-pre.json` and `peer-post.json`. Earlier R8 runs reserialized these
+objects. Their original stdout cannot be recovered from those files. In both
+formats the receipt embeds decoded objects, so replay checks values and types
+while allowing different whitespace and object key ordering. It cannot prove
+who produced a file or that a historical file contains the original stdout.
+
+Run both readers against the synthetic fixtures without QEMU or Go on Linux.
+
+```bash
+python3 -I -B qualification/qmp/test_bound_replay.py
+python3 -I -B -O qualification/qmp/test_bound_replay.py
+```
+
+The two readers reject duplicate decoded keys, nonfinite numbers, type changes
+across records and UID/GID values outside the unsigned 32-bit range. Replay
+expects a stable directory of regular files, rejects final-component symlinks
+and reads at most one byte past each limit (65,536 bytes per JSON file and
+128 bytes for the host effect). Probe output length is checked after capture.
+The CLI tests use synthetic files and a local stand-in for the probe process.
+They establish replay consistency only. Native qualification requires separate
+run and artifact evidence for the tested revision.
