@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Runs only in the disposable, native Debian builder. No foreign maintainer
+# scripts, mounts or host block devices. Only the image and manifest leave it.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+test -f /.dockerenv && test -d /out/evidence
+dpkg --add-architecture armhf
+apt-get update -qq
+apt-get -y --no-install-recommends install e2fsprogs
+mkdir /pkgs /guest
+touch /empty
+apt-get -o APT::Architecture=armhf -o Dir::State::status=/empty \
+  -o Dir::Cache::archives=/pkgs -o Acquire::Retries=2 \
+  --download-only -y --no-install-recommends install \
+  base-files base-passwd bash dash coreutils systemd systemd-sysv \
+  udev util-linux login libpam-systemd dbus kmod mount procps hostname
+cd /pkgs
+sha256sum *.deb > /out/evidence/packages.sha256
+for f in *.deb; do
+    case "$(dpkg-deb -f "$f" Architecture)" in armhf|all) ;; *) exit 3;; esac
+    dpkg-deb -x "$f" /guest
+done
+cd /guest
+for p in bin sbin lib; do
+    if ! test -L "$p"; then
+        if test -d "$p"; then cp -a "$p/." "usr/$p/"; mv "$p" "/unmerged-$p"; fi
+        ln -s "usr/$p" "$p"
+    fi
+done
+mkdir -p dev proc sys run root tmp var/tmp etc/systemd/system/multi-user.target.wants
+chmod 1777 tmp var/tmp
+test -x usr/lib/systemd/systemd
+test -x usr/lib/systemd/system-generators/systemd-getty-generator
+test -x usr/sbin/agetty
+test -x usr/bin/dash
+ln -sfn dash usr/bin/sh
+ln -sfn ../lib/systemd/systemd usr/sbin/init
+ln -sfn ../usr/lib/os-release etc/os-release
+ln -sfn /usr/lib/systemd/system/multi-user.target etc/systemd/system/default.target
+cp usr/share/base-passwd/passwd.master etc/passwd
+cp usr/share/base-passwd/group.master etc/group
+printf 'crearm\n' > etc/hostname
+printf '/dev/mmcblk0p2 / ext4 defaults 0 0\n' > etc/fstab
+# A fixed synthetic ID avoids interactive first-boot setup.
+printf 'a8857990f6d541c69860144aa9a226fd\n' > etc/machine-id
+cat > etc/systemd/system/cre-observe.service <<'UNIT'
+[Unit]
+Description=Read boot identity and generated serial unit names
+After=basic.target
+[Service]
+Type=oneshot
+StandardOutput=kmsg
+ExecStart=/bin/sh /usr/lib/cre-observe
+UNIT
+ln -s ../cre-observe.service etc/systemd/system/multi-user.target.wants/cre-observe.service
+cat > usr/lib/cre-observe <<'OBSERVER'
+set -eu
+. /usr/lib/os-release
+echo "CRE_ROOT id=$ID version=$VERSION_ID machine=$(uname -m)"
+for service in /run/systemd/generator*/getty.target.wants/serial-getty@*.service; do
+    if test -L "$service"; then echo "CRE_UNIT ${service##*/}"; fi
+done
+OBSERVER
+# ext4 starts at 4 MiB inside a 512 MiB file. MBR is written by the host.
+truncate -s 512M /out/card.raw
+mkfs.ext4 -q -F -b 4096 -L crearm -d /guest -U 8e33f49a-d7a0-4bfc-a0d4-67139d7622af \
+    -E offset=4194304,lazy_itable_init=0,lazy_journal_init=0 /out/card.raw 130048
+chown --reference=/out /out/card.raw

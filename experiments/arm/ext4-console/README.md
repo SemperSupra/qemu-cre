@@ -1,0 +1,25 @@
+# ARM ext4 serial console control
+
+Original MIT experiment for CRE-03/13. The standalone reader emits
+`cre.arm.ext4-console/1`. Its ancestors provide the public Linux input pins,
+QMP capture and serial window reader. This experiment runs a real Linux kernel
+and systemd on a purpose-built Debian trixie armhf root. The builder extracts
+dependency-resolved Debian packages without executing their maintainer scripts.
+It records the resolved builder digest and package checksums. No distribution
+image or package is published. Later archive updates can change these inputs.
+
+Run on a disposable standard Ubuntu 24.04 machine with Bash, Docker Engine,
+Python 3 and qemu-system-arm. From a fresh checkout, use
+`bash experiments/arm/ext4-console/run.sh raspi2b` or substitute raspi3b.
+Run `python3 experiments/arm/ext4-console/verify.py raspi2b DIR` on a
+disposable copy of the evidence. A failed gate returns nonzero. See the
+original UART and QMP records on failure.
+
+A direct kernel boot should mount partition 2 of the generated SD disk.
+The guest observer only reads the OS identity and existing getty generator
+links. It never writes a login prompt or submits input. Two independent
+launches surround a no-disk control, all with four emulated CPUs and
+multithreaded TCG, no network and no device passthrough. Each data arm must
+reach a serial prompt before quit. QMP and host prefix hashes bound when
+serial data was available. No authenticated session, private target, reset
+correlation, hardware fidelity or integrated CRE acceptance is claimed.

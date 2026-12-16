@@ -28,7 +28,7 @@ def digest(buf):
     return hashlib.sha256(buf).hexdigest()
 
 
-def prepare(board):
+def load_assets(board):
     assets = {}
     for rel, blob, name in PINS[board] + [
             ("extra/git_hash", "9a84ac68d1dbb1d039299137b4e038a4500d5d3a", "source"),
@@ -41,6 +41,11 @@ def prepare(board):
         assets[name] = dict(url=ROOT + rel, git_blob=blob, sha256=digest(data))
     if Path("source").read_text().strip() != "c9052a63bb0e133439573d6eb78cfa98c36f19bf":
         raise ValueError("Linux source mismatch")
+    return assets
+
+
+def prepare(board):
+    assets = load_assets(board)
     init = Path("init").read_bytes()
     archive = bytearray()
 
