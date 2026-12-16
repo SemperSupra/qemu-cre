@@ -264,11 +264,14 @@ def oracle_selftest():
     print(json.dumps({"result": "PASS", "offline_positive": 1,
                       "forged_receipts_refused": len(negatives)+3}, sort_keys=True))
 
-def run_native(out):
+def run_native(out, observer_probe=None):
+    from phase_observer import observe
+
     binary = shutil.which("qemu-system-x86_64")
     if not binary:
         raise RuntimeError("qemu-system-x86_64 missing")
     binary = str(Path(binary).resolve())
+    binary_digest = sha(Path(binary).read_bytes())
     out.mkdir(parents=True, exist_ok=True)
     session = os.urandom(16).hex()
     with tempfile.TemporaryDirectory(prefix="cre-r6-joined-") as tmp:
@@ -287,7 +290,7 @@ def run_native(out):
             process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                                        stdout=stdout, stderr=stderr)
             host = {"pid": process.pid, "start_ticks": "",
-                    "binary_sha256": sha(Path(binary).read_bytes()),
+                    "binary_sha256": binary_digest,
                     "reaped": False, "forced_kill": False,
                     "descendants_confirmed_absent": False, "returncode": None}
             trace = []
@@ -295,39 +298,44 @@ def run_native(out):
                 host["start_ticks"] = proc_ticks(process.pid)
                 wait_socket(qtest, process)
                 wait_socket(qmp, process)
-                if raw_bytes(debugcon):
-                    raise RuntimeError("nonempty pre-stimulus baseline")
-                # Each read-only QMP observation is bound to the exact peer's
-                # PID/incarnation/executable and socket inode on that SAME channel.
-                peer_pre, peer_pre_raw = probe_peer(qmp, host)
-                qmp_result = peer_pre["qmp"]
-                validate_peer(peer_pre,host,qmp_result)
-                (out/"qmp-observation.json").write_text(json.dumps(qmp_result, sort_keys=True, indent=2)+"\n")
-                with socket.socket(socket.AF_UNIX) as sock:
-                    sock.settimeout(8)
-                    sock.connect(str(qtest))
-                    trace.append(send_qtest(sock, WRONG))
-                    time.sleep(.1)
+                with observe(observer_probe, root, out, process.pid, session) as barrier:
                     if raw_bytes(debugcon):
-                        raise RuntimeError("negative wrong-port stimulation produced effect")
-                    for i, command in enumerate(COMMANDS[1:], 1):
-                        trace.append(send_qtest(sock, command))
-                        wait_effect(debugcon, EXPECTED[:i])
-                    # Keep QTest open through child exit. Closing the client first
-                    # can produce two CLOSED events in QEMU 8.2.2's trace.
-                    peer_post, peer_post_raw = probe_peer(qmp, host)
-                    validate_peer(peer_post,host,qmp_result)
-                    if peer_pre["socket_inode"]!=peer_post["socket_inode"]:
-                        raise RuntimeError("socket replaced during QTest effect")
-                    if peer_pre["boot_id"]!=peer_post["boot_id"]:
-                        raise RuntimeError("host reboot during experiment")
-                    if proc_ticks(process.pid) != host["start_ticks"]:
-                        raise RuntimeError("QEMU process incarnation changed")
-                    process.terminate()  # only this Popen-owned process
-                    host["returncode"] = process.wait(timeout=10)
-                    host["reaped"] = True
-                    if host["returncode"] not in (0, -15):
-                        raise RuntimeError("unexpected host process exit")
+                        raise RuntimeError("nonempty pre-stimulus baseline")
+                    # Each read-only QMP observation is bound to the exact peer's
+                    # PID/incarnation/executable and socket inode on that SAME channel.
+                    peer_pre, peer_pre_raw = probe_peer(qmp, host)
+                    qmp_result = peer_pre["qmp"]
+                    validate_peer(peer_pre,host,qmp_result)
+                    (out/"qmp-observation.json").write_text(json.dumps(qmp_result, sort_keys=True, indent=2)+"\n")
+                    barrier("pre")
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.settimeout(8)
+                        sock.connect(str(qtest))
+                        trace.append(send_qtest(sock, WRONG))
+                        time.sleep(.1)
+                        if raw_bytes(debugcon):
+                            raise RuntimeError("negative wrong-port stimulation produced effect")
+                        barrier("wrong-port")
+                        for i, command in enumerate(COMMANDS[1:], 1):
+                            trace.append(send_qtest(sock, command))
+                            wait_effect(debugcon, EXPECTED[:i])
+                        # Keep QTest open through child exit. Closing the client first
+                        # can produce two CLOSED events in QEMU 8.2.2's trace.
+                        peer_post, peer_post_raw = probe_peer(qmp, host)
+                        validate_peer(peer_post,host,qmp_result)
+                        if peer_pre["socket_inode"]!=peer_post["socket_inode"]:
+                            raise RuntimeError("socket replaced during QTest effect")
+                        if peer_pre["boot_id"]!=peer_post["boot_id"]:
+                            raise RuntimeError("host reboot during experiment")
+                        if proc_ticks(process.pid) != host["start_ticks"]:
+                            raise RuntimeError("QEMU process incarnation changed")
+                        barrier("post")
+                        process.terminate()  # only this Popen-owned process
+                        host["returncode"] = process.wait(timeout=10)
+                        host["reaped"] = True
+                        if host["returncode"] not in (0, -15):
+                            raise RuntimeError("unexpected host process exit")
+                    barrier("retired")
                 actual = raw_bytes(debugcon)
                 receipt = {"schema": SCHEMA, "scope": "PUBLIC_SYNTHETIC_GUESTLESS_Q35",
                            "session": session, "qmp": qmp_result,
@@ -367,11 +375,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("selftest", "native", "verify"))
     parser.add_argument("--out", type=Path, default=Path("out/cre-qmp-joined"))
+    parser.add_argument("--observer-probe", type=Path, help="prebuilt crebind for native host observation")
     args = parser.parse_args()
     if args.action == "selftest":
         oracle_selftest()
     elif args.action == "native":
-        run_native(args.out)
+        run_native(args.out, args.observer_probe)
     else:
         p = args.out
         def load(name):

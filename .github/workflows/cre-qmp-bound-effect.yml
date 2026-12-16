@@ -6,6 +6,9 @@ on:
       - 'qualification/qmp/bound_effect_witness.py'
       - 'qualification/qmp/verify_bound_effect.py'
       - 'qualification/qmp/test_bound_replay.py'
+      - 'qualification/qmp/phase_observer.py'
+      - 'qualification/qmp/verify_phases.py'
+      - 'qualification/qmp/test_phases.py'
       - 'pkg/qmpobs/**'
       - 'pkg/qmpbind/**'
       - 'cmd/crebind/**'
@@ -35,6 +38,8 @@ jobs:
           python3 qualification/qmp/verify_bound_effect.py selftest
           python3 -I -B qualification/qmp/test_bound_replay.py
           python3 -I -B -O qualification/qmp/test_bound_replay.py
+          python3 -I -B qualification/qmp/test_phases.py
+          python3 -I -B -O qualification/qmp/test_phases.py
 
   native-joined:
     runs-on: ubuntu-24.04
@@ -55,9 +60,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 qualification/qmp/bound_effect_witness.py native --out out/cre-qmp-bound
+          go build -o "$RUNNER_TEMP/crebind-observer" ./cmd/crebind
+          probe_sha=$(sha256sum "$RUNNER_TEMP/crebind-observer" | cut -d' ' -f1)
+          echo "observer executable sha256=$probe_sha"
+          python3 qualification/qmp/bound_effect_witness.py native --out out/cre-qmp-bound \
+            --observer-probe "$RUNNER_TEMP/crebind-observer"
           python3 qualification/qmp/bound_effect_witness.py verify --out out/cre-qmp-bound
           python3 qualification/qmp/verify_bound_effect.py verify --directory out/cre-qmp-bound
+          python3 -I -B qualification/qmp/verify_phases.py --directory out/cre-qmp-bound \
+            --checkout "$(git rev-parse HEAD)" --run-id "$GITHUB_RUN_ID" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --probe-sha256 "$probe_sha"
       - name: Preserve original positive or first-failure evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
