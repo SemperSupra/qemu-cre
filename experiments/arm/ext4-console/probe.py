@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import difflib
 from boot import prepare, args_for, run_capture, sample, OUT, card_hash, digest
-from verify import timeline, check, irq_count
+from verify_sd import timeline, check
 
 board = "raspi3b"
 node = "/soc/mmcnr@7e300000"
@@ -35,11 +35,12 @@ for case in ("before","isolated","after"):
           b"VFS: Mounted root (ext4 filesystem) readonly on device 179:2." in raw and
           b"CRE_GEN_LINK serial-getty@ttyAMA1.service" in raw and
           b"3f202000.mmc/mmc_host/mmc0" in raw, "boot")
+    check(b"mmc0: timeout" not in raw.lower() and b"EXT4-fs error" not in raw,"root error")
     host = b"3f300000.mmcnr/mmc_host/mmc1" in raw
     check(host == (case!="isolated"),"controller")
     warnings=[x.decode().strip() for x in raw.splitlines() if b"mmc1:" in x]
     check(host or not warnings,"unexpected secondary traffic")
-    results[case]=dict(secondary=host,timeouts=irq_count(raw,board),messages=warnings,card=identity)
+    results[case]=dict(secondary=host,timeouts=raw.lower().count(b"mmc1: timeout waiting for hardware interrupt"),messages=warnings,card=identity)
     print(case,results[case])
 (OUT/"comparison.json").write_text(json.dumps(dict(delta=delta,isolated=digest(Path(off).read_bytes()),
     cases=results,qualification="secondary unqualified"),indent=2))
