@@ -1,0 +1,44 @@
+name: Pi RC2 guest watchdog and removable media and original DTB
+on:
+  push:
+    branches: [rdte/pi3-watch-20261216]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [guest, media, root]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/qemu
+          ref: 9751c62358073580cbf330a4df22077a7c6a407c
+          path: donor
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/keycodemapdb
+          ref: f5772a62ec52591ff6870b7e8ef32482371f22c6
+          path: donor/subprojects/keycodemapdb
+          persist-credentials: false
+      - run: bash experiments/arm/ext4-console/rc2-build.sh
+      - if: matrix.lane == 'guest'
+        run: |
+          clang --target=aarch64-none-elf -nostdlib -Wl,--oformat=binary -Wl,-Ttext=0x80000 experiments/arm/ext4-console/watch.S -o work/watch.bin
+      - if: matrix.lane != 'root'
+        run: timeout 120 python3 -Bu experiments/arm/ext4-console/media.py ${{ matrix.lane }}
+      - if: matrix.lane == 'root'
+        run: bash experiments/arm/ext4-console/original.sh root
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: clock-${{ matrix.lane }}
+          path: work/evidence/
+          retention-days: 14
