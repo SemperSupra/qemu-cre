@@ -20,6 +20,10 @@ for event in events:
 def controller():
     cmd=["qemu-system-aarch64","-machine","raspi3b","-S","-display","none","-serial","none",
          "-monitor","none","-nic","none","-qtest","stdio"]+trace
+    if mode=="route":
+        with open("card.raw","xb") as f:
+            f.truncate(8<<20)
+        cmd+=["-drive","file=card.raw,if=sd,format=raw,snapshot=on"]
     (OUT/"argv.json").write_text(json.dumps(cmd))
     with (OUT/"stderr").open("wb") as err,(OUT/"tape").open("w") as tape:
         proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err,text=True)
@@ -64,6 +68,43 @@ def controller():
             sample("cmd0")
             put(h+0x30,0xffffffff)
             sample("final")
+            if mode in ("route","empty"):
+                put(h+0x38,0x10001)
+                put(h+0x2c,0xfa07)
+                put(h+8,0xc00)
+                put(h+0xc,0x341a0000)
+                sample("prior")
+                put(0x3f200010,(4<<24)|(4<<27))
+                put(0x3f200014,4*585)
+                sample("ejection")
+                put(h+0x30,0xffffffff)
+                for label in ["gated","rearmed"]:
+                    if label=="rearmed":
+                        put(h+0x2c,0xfa07)
+                    read(h+0x2c)
+                    put(h+8,0x80000c08)
+                    put(h+0xc,0x341a0000)
+                    sample(label)
+                    put(h+0x30,0xffffffff)
+                    sample(label+"_clear")
+                put(0x3f200010,0)
+                put(0x3f200014,0)
+            if mode=="route":
+                put(h+0x38,0x10001)
+                for name,setting in [("attached",0),("moved",4),("returned",0)]:
+                    put(0x3f200010,(setting<<24)|(setting<<27))
+                    put(0x3f200014,setting*585)
+                    put(h+0x30,0xffffffff)
+                    put(h+0x2c,0xfa07)
+                    put(h+8,0)
+                    put(h+0xc,0)
+                    put(h+0x30,0xffffffff)
+                    for op,arg in [(8,0x1aa),(5,0)]:
+                        put(h+8,arg)
+                        put(h+0xc,((op<<8)|2)<<16)
+                        sample(name+str(op))
+                        put(h+0x30,0xffffffff)
+                        sample(name+str(op)+"_ack")
             print(rows)
         finally:
             proc.terminate()
@@ -72,10 +113,10 @@ def controller():
 def observe(record,size):
     pos=[0,0]
     start=time.monotonic()
-    while time.monotonic()-start<38:
+    while time.monotonic()-start<32:
         for i in range(2):
             raw=(OUT/"guest"/f"uart{i}").read_bytes()
-            if len(raw)>1000000:
+            if len(raw)>3000000:
                 raise ValueError("UART cap")
             if len(raw)>pos[i]:
                 record("uart",dict(channel=i,start=pos[i],end=len(raw),sha256=digest(raw)))
@@ -83,7 +124,7 @@ def observe(record,size):
         time.sleep(.1)
     record("window",dict(complete=True,cursors=pos))
 
-if mode=="controller":
+if mode in ("controller","route","empty"):
     controller()
 else:
     pins=load_assets("raspi3b")
