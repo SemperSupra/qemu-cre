@@ -7,6 +7,7 @@ actuation. Two QEMU protocols are not independent hardware observers.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -69,6 +70,46 @@ def send_qtest(sock, command):
         return {"command": command, "reply": reply}
     raise RuntimeError("QTest event bound exceeded")
 
+def same_json(a, b):
+    """Match decoded types as well as values. False, 0 and 0.0 are distinct."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def strict_loads(text):
+    def unique_object(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("duplicate evidence key")
+            obj[key] = value
+        return obj
+
+    def finite_number(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite evidence number")
+        return value
+
+    return json.loads(text, object_pairs_hook=unique_object, parse_float=finite_number,
+                      parse_constant=finite_number)
+
+
+def read_evidence(path, limit):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"unavailable evidence: {path.name}")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if not raw or len(raw) > limit:
+        raise ValueError(f"invalid evidence size: {path.name}")
+    return raw
+
+
 def validate_peer(peer, host, qmp):
     expected = {"schema","peer_pid","peer_uid","peer_gid","process_start_ticks",
                 "process_executable_sha256","socket_inode","boot_id","qmp",
@@ -80,6 +121,8 @@ def validate_peer(peer, host, qmp):
         peer["identity_bound"] is not True or
         type(peer["peer_pid"]) is not int or peer["peer_pid"] != host["pid"] or
         type(peer["peer_uid"]) is not int or type(peer["peer_gid"]) is not int or
+        not 0 <= peer["peer_uid"] < 2**32 or
+        not 0 <= peer["peer_gid"] < 2**32 or
         peer["process_start_ticks"] != host["start_ticks"] or
         peer["process_executable_sha256"] != host["binary_sha256"] or
         type(peer["socket_inode"]) is not int or peer["socket_inode"]<=0 or
@@ -87,7 +130,7 @@ def validate_peer(peer, host, qmp):
         peer["authorization"]!="NOT_ESTABLISHED" or
         peer["workspace_connection"]!="NOT_CONNECTED" or
         peer["guest_execution"]!="NOT_OBSERVED" or
-        peer["descendant_retirement"]!="NOT_ESTABLISHED" or peer["qmp"]!=qmp):
+        peer["descendant_retirement"]!="NOT_ESTABLISHED" or not same_json(peer["qmp"], qmp)):
         raise ValueError("identity not bound to exact host and raw QMP observation")
 
 def probe_peer(qmp_path, host):
@@ -97,8 +140,11 @@ def probe_peer(qmp_path, host):
                "-exe-sha256",host["binary_sha256"],"-timeout","8s"]
     result = subprocess.run(command,
         cwd=Path(__file__).resolve().parents[2],capture_output=True,
-        text=True,timeout=120,check=True)
-    return json.loads(result.stdout)
+        timeout=120, check=True)
+    raw = result.stdout
+    if not raw or len(raw) > 65536:
+        raise ValueError("invalid peer stdout size")
+    return strict_loads(raw.decode("utf-8")), raw
 
 def validate(receipt, qmp, trace, host, effect):
     if (not isinstance(receipt, dict) or set(receipt) !=
@@ -106,7 +152,8 @@ def validate(receipt, qmp, trace, host, effect):
         or receipt["schema"] != SCHEMA or
         receipt["scope"] != "PUBLIC_SYNTHETIC_GUESTLESS_Q35"):
         raise ValueError("unrecognized receipt")
-    if receipt["qmp"] != qmp or receipt["qtest"] != trace or receipt["host"] != host:
+    if (not same_json(receipt["qmp"], qmp) or not same_json(receipt["qtest"], trace)
+            or not same_json(receipt["host"], host)):
         raise ValueError("raw evidence binding mismatch")
     if (not isinstance(receipt["session"], str) or len(receipt["session"]) != 32
         or any(c not in "0123456789abcdef" for c in receipt["session"])):
@@ -144,9 +191,9 @@ def validate(receipt, qmp, trace, host, effect):
         raise ValueError("QMP process or socket incarnation drifted across effect")
     if (trace != [{"command": c, "reply": "OK"} for c in COMMANDS] or
         effect != EXPECTED or
-        receipt["effect"] != {"port": 233, "wrong_port": 234,
-                              "wrong_port_no_effect": True, "baseline_length": 0,
-                              "bytes_length": 3, "bytes_sha256": sha(EXPECTED)}):
+        not same_json(receipt["effect"], {
+            "port": 233, "wrong_port": 234, "wrong_port_no_effect": True,
+            "baseline_length": 0, "bytes_length": 3, "bytes_sha256": sha(EXPECTED)})):
         raise ValueError("QTest I/O and independently read host bytes disagree")
 
 def oracle_selftest():
@@ -223,6 +270,7 @@ def run_native(out):
         raise RuntimeError("qemu-system-x86_64 missing")
     binary = str(Path(binary).resolve())
     out.mkdir(parents=True, exist_ok=True)
+    session = os.urandom(16).hex()
     with tempfile.TemporaryDirectory(prefix="cre-r6-joined-") as tmp:
         root = Path(tmp)
         qtest = root / "qtest.sock"
@@ -251,7 +299,7 @@ def run_native(out):
                     raise RuntimeError("nonempty pre-stimulus baseline")
                 # Each read-only QMP observation is bound to the exact peer's
                 # PID/incarnation/executable and socket inode on that SAME channel.
-                peer_pre = probe_peer(qmp,host)
+                peer_pre, peer_pre_raw = probe_peer(qmp, host)
                 qmp_result = peer_pre["qmp"]
                 validate_peer(peer_pre,host,qmp_result)
                 (out/"qmp-observation.json").write_text(json.dumps(qmp_result, sort_keys=True, indent=2)+"\n")
@@ -265,22 +313,24 @@ def run_native(out):
                     for i, command in enumerate(COMMANDS[1:], 1):
                         trace.append(send_qtest(sock, command))
                         wait_effect(debugcon, EXPECTED[:i])
-                peer_post=probe_peer(qmp,host)
-                validate_peer(peer_post,host,qmp_result)
-                if peer_pre["socket_inode"]!=peer_post["socket_inode"]:
-                    raise RuntimeError("socket replaced during QTest effect")
-                if peer_pre["boot_id"]!=peer_post["boot_id"]:
-                    raise RuntimeError("host reboot during experiment")
-                if proc_ticks(process.pid) != host["start_ticks"]:
-                    raise RuntimeError("QEMU process incarnation changed")
-                process.terminate()  # only this Popen-owned process
-                host["returncode"] = process.wait(timeout=10)
-                host["reaped"] = True
-                if host["returncode"] not in (0, -15):
-                    raise RuntimeError("unexpected host process exit")
+                    # Keep QTest open through child exit. Closing the client first
+                    # can produce two CLOSED events in QEMU 8.2.2's trace.
+                    peer_post, peer_post_raw = probe_peer(qmp, host)
+                    validate_peer(peer_post,host,qmp_result)
+                    if peer_pre["socket_inode"]!=peer_post["socket_inode"]:
+                        raise RuntimeError("socket replaced during QTest effect")
+                    if peer_pre["boot_id"]!=peer_post["boot_id"]:
+                        raise RuntimeError("host reboot during experiment")
+                    if proc_ticks(process.pid) != host["start_ticks"]:
+                        raise RuntimeError("QEMU process incarnation changed")
+                    process.terminate()  # only this Popen-owned process
+                    host["returncode"] = process.wait(timeout=10)
+                    host["reaped"] = True
+                    if host["returncode"] not in (0, -15):
+                        raise RuntimeError("unexpected host process exit")
                 actual = raw_bytes(debugcon)
                 receipt = {"schema": SCHEMA, "scope": "PUBLIC_SYNTHETIC_GUESTLESS_Q35",
-                           "session": os.urandom(16).hex(), "qmp": qmp_result,
+                           "session": session, "qmp": qmp_result,
                            "peer_pre":peer_pre, "peer_post":peer_post,
                            "qtest": trace, "host": host,
                            "effect": {"port": 233, "wrong_port": 234,
@@ -289,8 +339,8 @@ def run_native(out):
                                       "bytes_length": len(EXPECTED),
                                       "bytes_sha256": sha(EXPECTED)}}
                 validate(receipt, qmp_result, trace, host, actual)
-                (out/"peer-pre.json").write_text(json.dumps(peer_pre,sort_keys=True,indent=2)+"\n")
-                (out/"peer-post.json").write_text(json.dumps(peer_post,sort_keys=True,indent=2)+"\n")
+                (out/"peer-pre.json").write_bytes(peer_pre_raw)
+                (out/"peer-post.json").write_bytes(peer_post_raw)
                 (out/"debugcon.bin").write_bytes(actual)
                 (out/"qtest-transcript.json").write_text(json.dumps(trace, sort_keys=True, indent=2)+"\n")
                 (out/"host-lifecycle.json").write_text(json.dumps(host, sort_keys=True, indent=2)+"\n")
@@ -324,17 +374,21 @@ def main():
         run_native(args.out)
     else:
         p = args.out
-        receipt = json.loads((p/"receipt.json").read_text())
-        qmp = json.loads((p/"qmp-observation.json").read_text())
-        host = json.loads((p/"host-lifecycle.json").read_text())
-        trace = json.loads((p/"qtest-transcript.json").read_text())
-        pre=json.loads((p/"peer-pre.json").read_text())
-        post=json.loads((p/"peer-post.json").read_text())
-        if receipt["peer_pre"]!=pre or receipt["peer_post"]!=post:
+        def load(name):
+            return strict_loads(read_evidence(p / name, 65536).decode("utf-8"))
+
+        receipt = load("receipt.json")
+        qmp = load("qmp-observation.json")
+        host = load("host-lifecycle.json")
+        trace = load("qtest-transcript.json")
+        pre = load("peer-pre.json")
+        post = load("peer-post.json")
+        actual = read_evidence(p / "debugcon.bin", 128)
+        validate(receipt, qmp, trace, host, actual)
+        if not same_json(receipt["peer_pre"], pre) or not same_json(receipt["peer_post"], post):
             raise ValueError("raw peer observations do not match receipt")
-        validate(receipt, qmp, trace, host, (p/"debugcon.bin").read_bytes())
         print(json.dumps({"result": "PASS", "scope": receipt["scope"],
-                          "original_bytes_sha256": sha((p/"debugcon.bin").read_bytes())}, sort_keys=True))
+                          "original_bytes_sha256": sha(actual)}, sort_keys=True))
 
 if __name__ == "__main__":
     main()
