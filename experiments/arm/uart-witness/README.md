@@ -33,3 +33,16 @@ a running status and acknowledged quit with clean exit. Controls vary output,
 remove execution evidence, omit exit, insert RESET and shift the static entry.
 This shows block entry, not precise instruction retirement or physical timing.
 It cannot establish operating system boot, SD transfers or reset attribution.
+
+## Scope of the block check
+
+The exact observation is specific to the Ubuntu 24.04 QEMU 8.2.2 TCG trace
+format with raw `OBJD-T` output. The original guest text hashes are pinned
+to the independently assembled A32 and A64 binaries. For these builds each
+writer runs through four I/O recompilations. The reader matches eleven CPU0
+entries, the translated bytes, all four store PCs and the return site. A host
+with different trace formatting or block splitting requires new qualification.
+The first candidate incorrectly expected an immediate return after writer entry.
+Its raw [captures](https://github.com/SemperSupra/qemu-cre/actions/runs/49848907101)
+are a regression case for the corrected reader. Additional checks reject a
+changed code byte, a lost recompilation and substitution of a different CPU.

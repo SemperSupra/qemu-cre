@@ -16,7 +16,37 @@ def require(ok, why):
         raise ValueError(why)
 
 
-def check_run(records, raw, uart, addresses, marker):
+def check_trace(raw, base, image):
+    # This pinned QEMU build rewinds at MMIO stores. A translation is not
+    # itself execution. Require both the CPU0 dispatches and the code bytes.
+    entries = [base + n for n in (0, 12, 24, 28, 32, 36, 40, 44, 48, 52, 4)]
+    stores = [base + n for n in (24, 32, 40, 48)]
+    pcs, rewinds = [], []
+    start, block = None, b""
+    for line in raw.splitlines():
+        if line.startswith("0x"):
+            require(start is None, "undispatched translation")
+            start = int(line.split(":")[0], 16)
+        elif line.startswith("OBJD-T: "):
+            require(start is not None, "orphan translation")
+            block += bytes.fromhex(line[8:])
+        elif line.startswith("Trace "):
+            m = TRACE.match(line)
+            require(m is not None and int(m[1], 16) == start, "unbound CPU0 trace")
+            offset = start - base
+            require(0 <= offset < len(image) and len(block) >= 4
+                    and block == image[offset:offset+len(block)], "translated bytes")
+            if start == base + 12:
+                require(block == image[12:], "incomplete writer")
+            pcs.append(start)
+            start, block = None, b""
+        elif line.startswith("cpu_io_recompile: rewound execution of TB to "):
+            rewinds.append(int(line.split()[-1], 16))
+    require(start is None and pcs == entries and rewinds == stores, "block or I/O order")
+    return [hex(pc) for pc in pcs]
+
+
+def check_run(records, raw, uart, base, marker, image):
     require(records and all(a["ns"] <= b["ns"] for a, b in zip(records, records[1:])), "clock")
     require("QMP" in records[0]["rx"], "greeting")
     actions = []
@@ -26,13 +56,13 @@ def check_run(records, raw, uart, addresses, marker):
         require(len(row) == 2, "record shape")
         if "tx" in row:
             n = len(replies) + 1
-            require(1 <= n <= 5 and row["tx"] == {"execute": SEQUENCE[n-1], "id": n}, "command")
+            require(1 <= n <= 5 and type(row["tx"]["id"]) is int and row["tx"] == {"execute": SEQUENCE[n-1], "id": n}, "command")
             actions.append("tx")
         elif "rx" in row:
             frame = row["rx"]
             if "event" in frame:
                 kind = frame["event"]
-                require(kind not in events, "duplicate event")
+                require(kind not in events and not {"id", "return", "error"} & frame.keys(), "mixed or duplicate event")
                 if kind == "RESUME":
                     require(2 <= len(replies) <= 3 and actions.count("tx") >= 3, "early resume")
                 elif kind == "SHUTDOWN":
@@ -50,16 +80,14 @@ def check_run(records, raw, uart, addresses, marker):
             actions.append(next(k for k in row if k != "ns"))
     require(actions == ["tx", "rx"] * 2 + ["before_bytes", "tx", "rx", "after_bytes"]
             + ["tx", "rx"] * 2 + ["exit"], "transaction order")
-    require("RESUME" in events and replies[1]["running"] is False
+    require(events == ["RESUME", "SHUTDOWN"] and replies[1]["running"] is False
             and replies[1]["status"] in ("paused", "prelaunch")
             and replies[3]["running"] is True and replies[3]["status"] == "running", "run state")
     require([r["before_bytes"] for r in records if "before_bytes" in r] == [0]
             and [r["after_bytes"] for r in records if "after_bytes" in r] == [2]
             and type(records[-1]["exit"]) is int and records[-1]["exit"] == 0, "capture or exit")
     require(uart == marker, "UART mismatch")
-    pcs = [int(m[1], 16) for line in raw.splitlines() if (m := TRACE.match(line))]
-    require(pcs[:3] == addresses, "missing or unordered executed blocks")
-    return [hex(pc) for pc in pcs[:3]]
+    return check_trace(raw, base, image)
 
 
 def check_export(export, entry):
@@ -73,7 +101,6 @@ def check_export(export, entry):
 
 def verify(board, static):
     base, marker, arch = BOARDS[board]
-    addrs = [base, base + 12, base + 4]
     symbols = Path("symbols.txt").read_text()
     for name, addr, size in (("uart_boot", base, 12), ("write_marker", base + 12, 44)):
         rows = [line.split() for line in symbols.splitlines() if line.endswith(" T " + name)]
@@ -81,9 +108,12 @@ def verify(board, static):
     elf = Path("guest.elf").read_bytes()
     binary = Path("guest.bin").read_bytes()
     require(len(binary) == 56 and elf.count(binary) == 1, "ELF text")
+    expected = {"raspi2b": "2bbf34003008f9fc6cd87d8df6267250c6758adcbde7de63c263e286278a71dd",
+                "raspi3b": "f83dc22888ee6fed11f05ac168da51f7b39f66c5fa36731f5476263011009523"}
+    require(hashlib.sha256(binary).hexdigest() == expected[board], "fixture identity")
     if static:
         export = json.loads(Path("ghidra.json").read_text())
-        check_export(export, addrs[1])
+        check_export(export, base + 12)
     runs = []
     refused = 0
     for d in (Path("first"), Path("second")):
@@ -94,20 +124,24 @@ def verify(board, static):
         tape = [json.loads(x) for x in (d / "qmp.jsonl").read_text().splitlines()]
         trace = (d / "tcg.log").read_text()
         uart = (d / "uart0").read_bytes()
-        runs.append(check_run(tape, trace, uart, addrs, marker))
-        for t, log, payload in [(tape, trace, b"?\n"), (tape, "", uart),
+        runs.append(check_run(tape, trace, uart, base, marker, binary))
+        changed = trace.replace("OBJD-T: ", "OBJD-T: ff", 1)
+        for t, log, payload in [(tape, changed, uart),
+                                (tape, trace.replace("cpu_io_recompile:", "lost:", 1), uart),
+                                (tape, trace.replace("Trace 0:", "Trace 1:", 1), uart),
+                                (tape, trace, b"?\n"), (tape, "", uart),
                                 (tape, trace.replace("Trace 0:", "IN:"), uart),
                                 (tape[:-1], trace, uart),
                                 (tape[:1]+[{"ns": tape[0]["ns"], "rx": {"event":"RESET"}}]+tape[1:], trace, uart)]:
             try:
-                check_run(t, log, payload, addrs, marker)
+                check_run(t, log, payload, base, marker, binary)
             except ValueError:
                 refused += 1
             else:
                 raise ValueError("accepted adverse control")
     if static:
         try:
-            check_export(export, addrs[1] + 4)
+            check_export(export, base + 12 + 4)
         except ValueError:
             refused += 1
         else:
