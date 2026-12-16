@@ -27,12 +27,24 @@ def arguments():
     return args
 
 
+def backing_digest():
+    with Path("card.raw").open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def run():
-    card = prepare("raspi2b")
+    prefix = prepare("raspi2b")
+    with Path("card.raw").open("r+b") as stream:
+        stream.truncate(4 << 30)
+    card = backing_digest()
+    path = OUT / "inputs.json"
+    pins = json.loads(path.read_text())
+    pins.update(card=card, prefix_sha256=prefix, card_bytes=4 << 30)
+    path.write_text(json.dumps(pins, indent=2))
     for case in CASES:
         d = OUT / case
         run_capture(arguments(), d, lambda record, size: sample(d, record, 80), cpu_inventory=True)
-        after = digest(Path("card.raw").read_bytes())
+        after = backing_digest()
         (d / "after.sha256").write_text(after + "\n")
         check(after == card, "backing changed")
         print(case, (d / "uart0").read_bytes()[-2000:])

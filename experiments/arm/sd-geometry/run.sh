@@ -12,3 +12,4 @@ qemu-system-arm -trace help > evidence/events.txt 2>&1
 export PYTHONDONTWRITEBYTECODE=1
 timeout 290 python3 -u "$here/geometry.py" run
 python3 "$here/geometry.py" replay | tee evidence/replay.json
+python3 "$here/card_trace.py" evidence | tee evidence/block-join.json
