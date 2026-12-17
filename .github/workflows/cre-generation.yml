@@ -1,0 +1,62 @@
+name: CRE generation wrap and recovery
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cre-generation.yml'
+      - 'qualification/epochs/**'
+      - 'qualification/generations/**'
+      - 'qualification/paired/verify.py'
+      - 'qualification/investigation/investigate.py'
+      - 'qualification/investigation/replay.py'
+      - 'cmd/crebind/**'
+      - 'pkg/qmpbind/**'
+      - 'pkg/qmpobs/**'
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [tag, generation]
+        panel: [equal, changed]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check panel controls and build read-only probe
+        run: |
+          set -euo pipefail
+          python3 -I -B qualification/generations/test_wrap.py
+          python3 -I -B -O qualification/generations/test_wrap.py
+          go build -o "$RUNNER_TEMP/crebind" ./cmd/crebind
+          sha256sum "$RUNNER_TEMP/crebind" qualification/generations/wrap.py
+      - name: Install public emulator
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 install --no-install-recommends -y qemu-system-x86 binutils
+          qemu-system-x86_64 --version
+      - name: Run continuous guest and replay raw evidence
+        env:
+          VARIANT: ${{ matrix.variant }}
+          PANEL: ${{ matrix.panel }}
+        run: |
+          set -euo pipefail
+          echo "run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT checkout=$(git rev-parse HEAD) variant=$VARIANT panel=$PANEL"
+          python3 -I -B qualification/generations/wrap.py --out out/panel \
+            --probe "$RUNNER_TEMP/crebind" --variant "$VARIANT" --panel "$PANEL"
+          python3 -I -B -O qualification/generations/wrap.py --out out/panel \
+            --variant "$VARIANT" --panel "$PANEL" --audit "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "$(git rev-parse HEAD)"
+      - name: Preserve epoch records or first failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cre-generation-${{ matrix.variant }}-${{ matrix.panel }}
+          path: out/panel/
+          retention-days: 7
+          if-no-files-found: warn
