@@ -13,7 +13,7 @@ static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
     uint32_t arg=r->arg, val=0, a=(arg>>9)&0x1ffff;
     bool write=arg>>31;
     const char *fault = g_getenv("CRE_FAULT");
-    bool active = fault && g_file_test("work/fault", G_FILE_TEST_EXISTS);
+    bool active = fault && g_file_test("fault", G_FILE_TEST_EXISTS);
     if (active && !strcmp(fault,"silence")) {
         return 0;
     }
@@ -45,6 +45,8 @@ static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
             s->trial_state=s->trial_bus=s->trial_enable=s->trial_delay=0;
         } else if (s->trial_state!=3) {
             return 0;
+        } else if (a==0x110 || a==0x111) {
+            val=write ? (arg & 255) : (a==0x111 ? 2 : 0);
         } else if (a==2 || a==3) {
             if (write && a==2) {
                 s->trial_enable=arg&2;

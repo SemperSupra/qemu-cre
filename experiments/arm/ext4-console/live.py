@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: MIT
+"""Live SDIO function enable in one Pi Linux boot."""
+from pathlib import Path
+import os,sys,re
+import json,time,subprocess,shutil
+from boot import OUT,prepare,args_for,card_hash,run_capture,digest
+from verify_sd import timeline,check
+
+def observe(d,record):
+    cursors=[0,0]
+    start=time.monotonic()
+    armed=released=False
+    while True:
+        prompt=False
+        for i in (0,1):
+            b=(d/f"uart{i}").read_bytes()
+            check(cursors[i]<=len(b)<=2**20,"bounds")
+            if len(b)>cursors[i]:
+                record("uart",dict(channel=i,start=cursors[i],end=len(b),sha256=digest(b)))
+                cursors[i]=len(b)
+            if i==1:
+                if not armed and b"CRE_ARM" in b:
+                    armed=True
+                    if mode!="normal":(d/"fault").touch()
+                    record("arm",mode)
+                if not released and mode in ("return","stuck") and b"CRE_BACKOFF" in b:
+                    (d/"fault").unlink()
+                    released=True
+                    record("release",mode)
+                prompt=b"crearm login:" in b and (b"CRE_FINISHED" in b or time.monotonic()-start>120)
+        if prompt or time.monotonic()-start>200:
+            record("window",dict(complete=prompt,cursors=cursors))
+            return
+        time.sleep(.1)
+
+board="raspi3b"
+card=prepare(board)
+orig=digest(Path("board.dtb").read_bytes())
+check(orig=="f8c5188a8e16ed64455491898fc9292f5a95e849e7e9909856c4198ff1b38a01","base")
+result={}
+for mode in [sys.argv[1]]:
+    os.environ.update(CRE_SDIO="1",CRE_FAULT="silence" if mode in ("return","never") else mode)
+    d=OUT/mode
+    cmd=args_for(board,"original")
+    cmd[0]=str(Path("../bin/fixed",cmd[0]).resolve())
+    i=cmd.index("-append")+1
+    cmd[i]=cmd[i].replace("ttyAMA1","ttyS0")+" 8250.nr_uarts=1"
+    tree=Path(cmd[cmd.index("-dtb")+1]).name
+    for event in ("sdhci_response4","sdhci_send_command","sdhci_error","sdhci_set_inserted","sdhci_access","bcm2835_ic_set_gpu_irq"):
+        cmd+=["-trace","enable="+event]
+    run_capture(cmd,d,lambda record,size:observe(d,record),cpu_inventory=True)
+    check(card_hash()==card and digest(Path("board.dtb").read_bytes())==orig,"input drift")
+    (d/"after.sha256").write_text(card)
+    log=d/"stderr"
+    log.write_bytes(b"".join(l for l in log.read_bytes().splitlines(True) if l.startswith(b"sdhci_") or b"GPU irq #62 " in l))
+    rows=list(map(json.loads,(d/"qmp.jsonl").read_text().splitlines()))
+    b=(d/"uart1").read_bytes()
+    checks=re.findall(rb"CRE_TRY (\d+) rc=(-?\d+) ready=(-?\d+) id=([-0-9,]+)",b)
+    print(checks)
+    print([x for x in b.splitlines() if b"CRE_" in x or b"insmod" in x or b"version" in x][-25:])
+    check(not any(r.get("rx",{}).get("event")=="RESET" for r in rows),"reset")
+    ids=re.findall(rb"CRE_(?:BOOT|AFTER) ([0-9a-f-]{36})",b)
+    check(len(ids)==2 and len(set(ids))==1 and b"crearm login:" in b and b"CRE_FINISHED" in b,"boot")
+    failures={"normal":0,"delay":0,"stuck":3,"return":3,"never":6}[mode]
+    check(len(checks)==1+failures+int(mode!="never"),"attempt count")
+    for n,(index,rc,ready,identity) in enumerate(checks):
+        check(int(index)==n,"order")
+        if 1<=n<=failures:check(int(rc)<0 and ready==b"-1","false success")
+        else:check((rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh identity")
+    check((b"CRE_UNBOUND" in b) if mode=="never" else (b"CRE_BOUND /sys/bus/sdio/drivers/cre_live" in b),"binding")
