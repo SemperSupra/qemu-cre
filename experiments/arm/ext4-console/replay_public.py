@@ -74,8 +74,8 @@ def replay(lane,path):
                 require(len(finals)==1 and int(finals[0])<0 and b"CRE_UNBOUND" in b and not any("late_release" in r or "release" in r for r in rows),"permanent containment")
             result["attempts"]=len(observed)
             blocks=re.split(rb"(?m)(?=^sdhci_access wr32: addr\[0x0008\] <- )",get("stderr"))
-            counts=Counter(); categories=Counter(); before_counts=Counter()
-            for block in blocks:
+            counts=Counter(); categories=Counter(); before_counts=Counter(); anomalies=[]
+            for block_number,block in enumerate(blocks):
                 send=list(re.finditer(rb"(?m)^sdhci_send_command CMD(?:05|52) ARG\[",block))
                 if not send: continue
                 require(len(send)==1,"one send")
@@ -90,6 +90,17 @@ def replay(lane,path):
                 bh=len(re.findall(rb"GPU irq #62 level 1\b",before))
                 bl=len(re.findall(rb"GPU irq #62 level 0\b",before))
                 before_counts[f"{bh}/{bl}"]+=1
+                if (h,l)!=(1,1):
+                    events=[]
+                    for index,line in enumerate(block.splitlines()):
+                        if b"sdhci_send_command CMD" in line: events.append([index,"send"])
+                        elif b"GPU irq #62 level 1" in line: events.append([index,"high"])
+                        elif b"GPU irq #62 level 0" in line: events.append([index,"low"])
+                        elif b"rd32: addr[0x0030] ->" in line: events.append([index,"status-read",line.split()[-1].decode()])
+                        elif b"wr32: addr[0x0030] <-" in line: events.append([index,"status-write",line.split()[-1].decode()])
+                        elif b"timeout waiting for command response" in line: events.append([index,"timeout"])
+                    anomalies.append(dict(block=block_number,total_blocks=len(blocks),lines=len(block.splitlines()),events=events[:40]))
+            print("IRQ_ANOMALIES",json.dumps(anomalies,sort_keys=True),flush=True)
             print("IRQ_DIAGNOSTIC",json.dumps(dict(lane=lane,pairs=counts,categories=categories,before=before_counts),sort_keys=True),flush=True)
             require(counts and set(counts)=={"1/1"},"IRQ cardinality")
             result["irq_pairs"]=sum(counts.values())
