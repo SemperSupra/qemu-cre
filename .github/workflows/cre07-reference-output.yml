@@ -6,13 +6,14 @@ on:
 permissions: {}
 jobs:
   reference:
-    name: "Ordinary software reference (${{ matrix.cell }})"
+    name: "Ordinary software reference (${{ matrix.cell }}, repeat ${{ matrix.replica }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
         cell: [display, opengl, vulkan]
+        replica: [2, 3]
     env:
       CELL: "${{ matrix.cell }}"
     steps:
@@ -103,7 +104,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: reference-${{ matrix.cell }}
+          name: reference-${{ matrix.cell }}-repeat-${{ matrix.replica }}
           path: evidence/
           if-no-files-found: warn
           retention-days: 7
