@@ -142,6 +142,8 @@ def interrupt():
 
         def drive(fd, child, session, output):
             launcher.await_condition(lambda: os.pread(fd, 1, 0x512) == bytes([1]), child)
+            check(os.pwrite(fd, bytes([sid]), 0x51b) == 1, "session install")
+            check(os.pread(fd, 1, 0x51b) == bytes([sid]), "session readback")
             check(os.pwrite(fd, bytes([31, 7, 0, 0, 0, 0]), 0x600) == 6, "operands")
             check(os.pwrite(fd, bytes([0, 1, 0, 0, 0, sid]), 0x611) == 6, "payload")
             check(os.pwrite(fd, bytes([1]), 0x610) == 1, "START")
