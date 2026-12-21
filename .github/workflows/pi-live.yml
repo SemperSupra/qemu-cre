@@ -1,7 +1,7 @@
-name: Linux Pi 3B SDIO live recovery
+name: Pi 3B bounded late SDIO return and persistent nonresponse
 on:
   push:
-    branches: [rdte/pi3-live-20261217]
+    branches: [rdte/pi-sdio-late-20261221]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [normal, delay, stuck, return, never]
+        lane: [late, never]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

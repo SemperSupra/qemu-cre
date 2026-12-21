@@ -124,6 +124,17 @@ echo CRE_OBSERVED
 read -r boot < /proc/sys/kernel/random/boot_id
 echo "CRE_BOOT $boot"
 insmod /cre_live.ko
+read -r bootargs < /proc/cmdline
+case " $bootargs " in
+  *" crelate "*)
+    test ! -L /sys/bus/sdio/devices/mmc1:1234:1/driver
+    echo CRE_FIRST_UNBOUND
+    sleep 10
+    echo CRE_REPROBE
+    rmmod cre_live
+    insmod /cre_live.ko
+    ;;
+esac
 read -r after < /proc/sys/kernel/random/boot_id
 echo "$after" > /var/lib/cre-live
 sync

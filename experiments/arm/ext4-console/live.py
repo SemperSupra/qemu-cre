@@ -27,7 +27,11 @@ def observe(d,record):
                     (d/"fault").unlink()
                     released=True
                     record("release",mode)
-                prompt=b"crearm login:" in b and (b"CRE_FINISHED" in b or time.monotonic()-start>120)
+                if not released and mode=="late" and b"CRE_FIRST_UNBOUND" in b:
+                    (d/"fault").unlink()
+                    released=True
+                    record("late_release",dict(elapsed=time.monotonic()-start))
+                prompt=b"crearm login:" in b and b"CRE_FINISHED" in b
         if prompt or time.monotonic()-start>200:
             record("window",dict(complete=prompt,cursors=cursors))
             return
@@ -39,12 +43,13 @@ orig=digest(Path("board.dtb").read_bytes())
 check(orig=="f8c5188a8e16ed64455491898fc9292f5a95e849e7e9909856c4198ff1b38a01","base")
 result={}
 for mode in [sys.argv[1]]:
-    os.environ.update(CRE_SDIO="1",CRE_FAULT="silence" if mode in ("return","never") else mode)
+    os.environ.update(CRE_SDIO="1",CRE_FAULT="silence" if mode in ("return","never","late") else mode)
     d=OUT/mode
     cmd=args_for(board,"original")
     cmd[0]=str(Path("../bin/fixed",cmd[0]).resolve())
     i=cmd.index("-append")+1
     cmd[i]=cmd[i].replace("ttyAMA1","ttyS0")+" 8250.nr_uarts=1"
+    if mode=="late":cmd[i]+=" crelate"
     tree=Path(cmd[cmd.index("-dtb")+1]).name
     for event in ("sdhci_response4","sdhci_send_command","sdhci_error","sdhci_set_inserted","sdhci_access","bcm2835_ic_set_gpu_irq"):
         cmd+=["-trace","enable="+event]
@@ -61,6 +66,19 @@ for mode in [sys.argv[1]]:
     check(not any(r.get("rx",{}).get("event")=="RESET" for r in rows),"reset")
     ids=re.findall(rb"CRE_(?:BOOT|AFTER) ([0-9a-f-]{36})",b)
     check(len(ids)==2 and len(set(ids))==1 and b"crearm login:" in b and b"CRE_FINISHED" in b,"boot")
+    if mode=="late":
+        check(b"CRE_FIRST_UNBOUND" in b and b"CRE_REPROBE" in b,"late reprobe markers")
+        check(len(checks)==9,"bounded two-probe attempt count")
+        for idx,(index,rc,ready,identity) in enumerate(checks):
+            check(int(index)==(idx if idx<=6 else idx-7),"probe attempt order")
+            if 1<=idx<=6:check(int(rc)<0 and ready==b"-1","first probe false success")
+            else:check((rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh identity")
+        finals=re.findall(rb"CRE_FINAL rc=(-?\d+)",b)
+        check(len(finals)==2 and int(finals[0])<0 and finals[1]==b"0","terminal outcomes")
+        check(len([r for r in rows if "late_release" in r])==1,"one independent late release")
+        check(b"CRE_BOUND /sys/bus/sdio/drivers/cre_live" in b,"recovered binding")
+        print("LATE_REPROBE: first exhausted six attempts; second bound in same boot")
+        continue
     failures={"normal":0,"delay":0,"stuck":3,"return":3,"never":6}[mode]
     check(len(checks)==1+failures+int(mode!="never"),"attempt count")
     for n,(index,rc,ready,identity) in enumerate(checks):
