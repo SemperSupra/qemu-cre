@@ -29,7 +29,7 @@ int main(int argc,char **argv){
  fprintf(stderr,"device=%s type=%u api=%u driver=%u\n",pp.deviceName,(unsigned)pp.deviceType,pp.apiVersion,pp.driverVersion);
  VkPhysicalDeviceDriverProperties driver={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
  VkPhysicalDeviceProperties2 props={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&driver};vkGetPhysicalDeviceProperties2(p,&props);
- printf("VK_DRIVER_ID=%u VK_DRIVER_NAME=%s\\n",(unsigned)driver.driverID,driver.driverName);fflush(stdout);
+ printf("VK_DRIVER_ID=%u VK_DRIVER_NAME=%s\n",(unsigned)driver.driverID,driver.driverName);fflush(stdout);
  CHECK(driver.driverID==VK_DRIVER_ID_MESA_VENUS,"not Venus driver");
  VkFormatProperties fp;vkGetPhysicalDeviceFormatProperties(p,VK_FORMAT_R8G8B8A8_UNORM,&fp);
  CHECK((fp.optimalTilingFeatures&VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) && (fp.optimalTilingFeatures&VK_FORMAT_FEATURE_TRANSFER_DST_BIT),"format transfer features unavailable");
