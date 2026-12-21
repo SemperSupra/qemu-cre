@@ -21,6 +21,23 @@ static void context_probe(unsigned id){
    errno=0;
    rc=ioctl(d,DRM_IOCTL_VIRTGPU_RESOURCE_CREATE,&r);
    printf("BUFFER %u rc %d errno %d bo %u resource %u\n",id,rc,errno,r.bo_handle,r.res_handle);
+   if(!rc){
+    int other=open("/dev/dri/renderD128",O_RDWR);
+    struct drm_prime_handle p={.handle=r.bo_handle,.flags=DRM_CLOEXEC|DRM_RDWR};
+    struct drm_gem_close a={.handle=r.bo_handle};
+    if(other>=0 && ioctl(d,DRM_IOCTL_PRIME_HANDLE_TO_FD,&p)==0){
+      int shared=p.fd;p.handle=0;
+      if(ioctl(other,DRM_IOCTL_PRIME_FD_TO_HANDLE,&p)==0 && p.handle){
+        struct drm_gem_close b={.handle=p.handle};
+        if(!ioctl(d,DRM_IOCTL_GEM_CLOSE,&a) && !ioctl(other,DRM_IOCTL_GEM_CLOSE,&b)){
+          errno=0;
+          if(ioctl(other,DRM_IOCTL_GEM_CLOSE,&b)==-1 && errno==ENOENT)printf("PRIME %u OK\n",id);
+        }
+      }
+      close(shared);
+    }
+    if(other>=0)close(other);
+   }
  }
  close(d);
 }
