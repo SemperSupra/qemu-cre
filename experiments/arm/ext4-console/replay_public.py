@@ -15,6 +15,26 @@ def one(rows,key):
     found=[r for r in rows if key in r]
     require(len(found)==1,key+" count")
     return found[0]
+def acknowledge(block,send):
+    # Source trace is a level setter, not necessarily a change of state.
+    # Require correct first high/low/clear chain. Extra low setters are
+    # classifiable only after the observed zero read; never accept extra high.
+    start=send.start()
+    high=[m.start() for m in re.finditer(rb"GPU irq #62 level 1\b",block)]
+    low=[m.start() for m in re.finditer(rb"GPU irq #62 level 0\b",block)]
+    reads=list(re.finditer(rb"rd32: addr\[0x0030\] -> (0x[0-9a-f]+)",block))
+    writes=list(re.finditer(rb"wr32: addr\[0x0030\] <- (0x[0-9a-f]+)",block))
+    require(len(high)==1 and low and len(writes)==1,"ack edge/setter count")
+    wr=writes[0]
+    before=[r for r in reads if start<r.start()<wr.start()]
+    after=[r for r in reads if r.start()>wr.start()]
+    require(before and after and start<high[0]<before[0].start()<low[0]<wr.start()<after[0].start(),"ack order")
+    bad=b"timeout waiting for command response" in block
+    require(int(before[0][1],16)==(0x18001 if bad else 1) and int(wr[1],16)==(0x10001 if bad else 1) and int(after[0][1],16)==0,"ack status")
+    require(all(x>after[0].start() for x in low[1:]),"extra low before cleared status")
+    require(not low[1:] or bad,"extra low on non-timeout")
+    return len(low)-1
+
 def replay(lane,path):
     aid,size,pin,source=PINS[lane]
     raw=path.read_bytes()
@@ -74,11 +94,12 @@ def replay(lane,path):
                 require(len(finals)==1 and int(finals[0])<0 and b"CRE_UNBOUND" in b and not any("late_release" in r or "release" in r for r in rows),"permanent containment")
             result["attempts"]=len(observed)
             blocks=re.split(rb"(?m)(?=^sdhci_access wr32: addr\[0x0008\] <- )",get("stderr"))
-            counts=Counter(); categories=Counter(); before_counts=Counter(); anomalies=[]
+            counts=Counter(); categories=Counter(); before_counts=Counter(); anomalies=[]; extra_lows=0
             for block_number,block in enumerate(blocks):
                 send=list(re.finditer(rb"(?m)^sdhci_send_command CMD(?:05|52) ARG\[",block))
                 if not send: continue
                 require(len(send)==1,"one send")
+                extra_lows+=acknowledge(block,send[0])
                 after=block[send[0].end():]
                 h=len(re.findall(rb"GPU irq #62 level 1\b",after))
                 l=len(re.findall(rb"GPU irq #62 level 0\b",after))
@@ -102,8 +123,11 @@ def replay(lane,path):
                     anomalies.append(dict(block=block_number,total_blocks=len(blocks),lines=len(block.splitlines()),events=events[:40]))
             print("IRQ_ANOMALIES",json.dumps(anomalies,sort_keys=True),flush=True)
             print("IRQ_DIAGNOSTIC",json.dumps(dict(lane=lane,pairs=counts,categories=categories,before=before_counts),sort_keys=True),flush=True)
-            require(counts and set(counts)=={"1/1"},"IRQ cardinality")
-            result["irq_pairs"]=sum(counts.values())
+            require(counts,"IRQ observations absent")
+            result["irq_ack_transactions"]=sum(counts.values())
+            result["raw_call_cardinality_unique"]=set(counts)=={"1/1"}
+            result["post_clear_extra_low_setters"]=extra_lows
+            result["irq_scope"]="source-aware controller acknowledgement; raw call uniqueness reported separately"
         return result
 
 if __name__=="__main__":
