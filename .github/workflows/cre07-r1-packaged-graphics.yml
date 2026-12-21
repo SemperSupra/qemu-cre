@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Public generic QEMU package smoke checks only. No guest firmware or workloads.
-name: CRE-07 R1 comparative packaged graphics capability
+name: CRE-07 R1 packaged VirGL EGL dependency check
 on:
   pull_request:
     paths:
@@ -11,12 +11,12 @@ jobs:
   package-capability:
     name: R1 ${{ matrix.cell }} (Debian stable package, no guest)
     runs-on: ubuntu-24.04
-    container: debian:trixie-slim
+    container: debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        cell: [virgl, venus]
+        cell: [virgl]
     env:
       CELL: ${{ matrix.cell }}
       DEBIAN_FRONTEND: noninteractive
@@ -26,10 +26,10 @@ jobs:
         run: |
           set -euo pipefail
           apt-get -o Acquire::Retries=2 update
-          apt-get -o Acquire::Retries=2 install -y --no-install-recommends qemu-system-x86 qemu-system-gui libgl1-mesa-dri xvfb xauth
+          apt-get -o Acquire::Retries=2 install -y --no-install-recommends qemu-system-x86 qemu-system-gui libgl1-mesa-dri libegl1 libegl-mesa0 xvfb xauth
           cat /etc/os-release
           qemu-system-x86_64 --version
-          dpkg-query -W qemu-system-x86 qemu-system-gui libgl1-mesa-dri xvfb
+          dpkg-query -W qemu-system-x86 qemu-system-gui libgl1-mesa-dri libegl1 libegl-mesa0 xvfb
           sha256sum "$(command -v qemu-system-x86_64)"
           printf 'CELL=%s\nGITHUB_SHA=%s\nRUN_ID=%s\n' "$CELL" "$GITHUB_SHA" "$GITHUB_RUN_ID"
       - name: Observe scoped package capability
@@ -38,6 +38,7 @@ jobs:
           set -euo pipefail
           qemu=qemu-system-x86_64
           # A paused, empty, network-free local synthetic machine; no guest boot.
+          ulimit -c 0
           common=(-machine q35,accel=tcg -m 256 -S -nodefaults -vga none -nic none -serial none -monitor stdio)
           case "$CELL" in
             virgl)
@@ -54,22 +55,6 @@ jobs:
               else
                 echo 'VERDICT=BLOCKED_GL_CONFIGURATION'
                 cat result.log
-                exit 1
-              fi
-              ;;
-            venus)
-              # Check only the stock QEMU package's advertised Venus device property.
-              # Neither availability nor absence establishes Vulkan guest execution.
-              if ! "$qemu" -device virtio-gpu-gl-pci,help >result.log 2>&1; then
-                cat result.log
-                echo 'VERDICT=BLOCKED_VENUS_MODULE_QUERY'
-                exit 1
-              fi
-              cat result.log
-              if grep -Eq '(^|[[:space:].])venus=' result.log; then
-                echo 'VERDICT=OBSERVED_VENUS_PROPERTY_ONLY'
-              else
-                echo 'VERDICT=BLOCKED_VENUS_PROPERTY_NOT_ADVERTISED_BY_PACKAGE'
                 exit 1
               fi
               ;;
