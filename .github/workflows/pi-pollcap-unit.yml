@@ -1,0 +1,39 @@
+name: Pi SDIO polling-cap exact-source boundary oracle
+on:
+  push:
+    branches: [rdte/pi-sdio-pollcap-boundaries-20261221]
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: raspberrypi/linux
+          ref: c9052a63bb0e133439573d6eb78cfa98c36f19bf
+          path: linux
+          persist-credentials: false
+          sparse-checkout: drivers/mmc/core/sdio_io.c
+          sparse-checkout-cone-mode: false
+      - run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD | tee evidence/candidate.txt
+          git -C linux rev-parse HEAD | tee evidence/linux.txt
+          grep -Fx c9052a63bb0e133439573d6eb78cfa98c36f19bf evidence/linux.txt
+          python3 experiments/arm/ext4-console/verify_pollcap.py linux/drivers/mmc/core/sdio_io.c "${{ matrix.compiler }}" evidence | tee evidence/report.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pollcap-boundary-${{ matrix.compiler }}
+          path: evidence/
+          retention-days: 30
