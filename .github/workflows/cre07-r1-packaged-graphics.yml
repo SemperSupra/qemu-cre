@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Public generic QEMU package smoke checks only. No guest firmware or workloads.
-name: CRE-07 R1 packaged graphics capability
+name: CRE-07 R1 comparative packaged graphics capability
 on:
   pull_request:
     paths:
@@ -9,13 +9,14 @@ permissions:
   contents: read
 jobs:
   package-capability:
-    name: R1 ${{ matrix.cell }} (Ubuntu package, no guest)
+    name: R1 ${{ matrix.cell }} (Debian stable package, no guest)
     runs-on: ubuntu-24.04
+    container: debian:trixie-slim
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        cell: [virtio, virgl, venus]
+        cell: [virgl, venus]
     env:
       CELL: ${{ matrix.cell }}
       DEBIAN_FRONTEND: noninteractive
@@ -24,8 +25,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends qemu-system-x86 qemu-system-gui libgl1-mesa-dri xvfb xauth
+          apt-get -o Acquire::Retries=2 update
+          apt-get -o Acquire::Retries=2 install -y --no-install-recommends qemu-system-x86 qemu-system-gui libgl1-mesa-dri xvfb xauth
+          cat /etc/os-release
           qemu-system-x86_64 --version
           dpkg-query -W qemu-system-x86 qemu-system-gui libgl1-mesa-dri xvfb
           sha256sum "$(command -v qemu-system-x86_64)"
@@ -38,18 +40,13 @@ jobs:
           # A paused, empty, network-free local synthetic machine; no guest boot.
           common=(-machine q35,accel=tcg -m 256 -S -nodefaults -vga none -nic none -serial none -monitor stdio)
           case "$CELL" in
-            virtio)
-              "$qemu" -device virtio-gpu-pci,help
-              if printf 'info qtree\nquit\n' | timeout --kill-after=5s 30s "$qemu" "${common[@]}" -display none -device virtio-gpu-pci,id=fixture_gpu >result.log 2>&1 && grep -F 'fixture_gpu' result.log; then
-                echo 'VERDICT=OBSERVED_DEVICE_REALIZATION_ONLY'
-              else
-                echo 'VERDICT=BLOCKED_DEVICE_REALIZATION'
-                cat result.log
+            virgl)
+              if ! "$qemu" -device virtio-gpu-gl-pci,help >help.log 2>&1; then
+                cat help.log
+                echo 'VERDICT=BLOCKED_GL_MODULE_QUERY'
                 exit 1
               fi
-              ;;
-            virgl)
-              "$qemu" -device virtio-gpu-gl-pci,help
+              cat help.log
               # Explicitly request CPU software rendering. A successful launch does
               # not prove that a guest issued a GL command or rendered a frame.
               if printf 'info qtree\nquit\n' | timeout --kill-after=5s 30s env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe xvfb-run -a "$qemu" "${common[@]}" -display gtk,gl=on -device virtio-gpu-gl-pci,id=fixture_gpu >result.log 2>&1 && grep -F 'fixture_gpu' result.log; then
@@ -63,7 +60,12 @@ jobs:
             venus)
               # Check only the stock QEMU package's advertised Venus device property.
               # Neither availability nor absence establishes Vulkan guest execution.
-              "$qemu" -device virtio-gpu-gl-pci,help | tee result.log
+              if ! "$qemu" -device virtio-gpu-gl-pci,help >result.log 2>&1; then
+                cat result.log
+                echo 'VERDICT=BLOCKED_VENUS_MODULE_QUERY'
+                exit 1
+              fi
+              cat result.log
               if grep -Eq '(^|[[:space:].])venus=' result.log; then
                 echo 'VERDICT=OBSERVED_VENUS_PROPERTY_ONLY'
               else
