@@ -1,0 +1,35 @@
+name: Synthetic correlated storage and observation custody
+on:
+  pull_request:
+    paths:
+      - qualification/evidence-storage/**
+      - .github/workflows/evidence-storage.yml
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [correlated, observation]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run bounded synthetic storage cases
+        env:
+          PANEL: ${{ matrix.panel }}
+        run: |
+          set -eu
+          git rev-parse HEAD
+          python3 --version
+          python3 -I -B qualification/evidence-storage/check.py "$PANEL"
+      - name: Retain original synthetic evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storage-${{ matrix.panel }}
+          path: storage-output/
+          if-no-files-found: error
+          retention-days: 7
