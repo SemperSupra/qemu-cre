@@ -23,6 +23,11 @@ done
 cc -std=c11 -O2 -Wall -Wextra "$src/display.c" -lEGL -lGLESv2 -lgbm -o /tmp/open-display
 add_binary /tmp/open-display
 if [ "$cell" = virgl ];then
+  # Mesa GBM loads this backend dynamically; ldd of libgbm cannot discover it.
+  gbm=/usr/lib/x86_64-linux-gnu/gbm/dri_gbm.so
+  test -f "$gbm"
+  add_binary "$gbm"
+  printf 'Guest GBM backend: %s\n' "$gbm" > evidence/gbm-backend.txt
   add_binary /usr/lib/x86_64-linux-gnu/dri/virtio_gpu_dri.so
   add_binary /usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0
   add_file /usr/share/glvnd/egl_vendor.d/50_mesa.json
