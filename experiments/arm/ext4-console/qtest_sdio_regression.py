@@ -13,7 +13,7 @@ def require(condition,label):
     if not condition:
         raise ValueError(label)
 
-def run(binary, output, mode):
+def run(binary, output, mode, pace):
     output.mkdir(parents=True,exist_ok=False)
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
@@ -41,7 +41,9 @@ def run(binary, output, mode):
             def read(addr):
                 return int(txn("readl %#x"%addr).split()[1],16)
             base=0x3f300000
+            counts={"cmd52":0,"acks":0}
             def command(op,arg):
+                if op==52: counts["cmd52"]+=1
                 put(base+0x30,0xffffffff)
                 put(base+8,arg)
                 put(base+0xc,((op<<8)|2)<<16)
@@ -50,6 +52,7 @@ def run(binary, output, mode):
                 response=read(base+0x10)
                 put(base+0x30,0xffffffff)
                 require(not read(base+0x30)&1,"completion still pending")
+                counts["acks"]+=1
                 return response
             def rw(address,value=None):
                 arg=address<<9
@@ -70,15 +73,29 @@ def run(binary, output, mode):
                 init()
                 require(rw(2)==0,"initial enable")
                 rw(2,2)
-                if mode=="delay":
-                    txn("clock_step 1000000000")
-                    series=[rw(3) for _ in range(4)]
-                    require(series==[0,0,0,2],"read-count delay changed")
+                series=[]
+                elapsed=[]
+                previous_clock=None
+                for index in range(32):
+                    if index and pace:
+                        clock=int(txn("clock_step %d"%(pace*1000000)).split()[1],0)
+                        if previous_clock is not None:
+                            require(clock-previous_clock==pace*1000000,"virtual clock step")
+                        previous_clock=clock
+                    elapsed.append(index*pace)
+                    value=rw(3)
+                    series.append(value)
+                    if value==2:
+                        break
+                require(len(series)<=32,"cap exceeded")
+                if mode.startswith("time"):
+                    expected=next((i+1 for i,t in enumerate(elapsed) if t>=int(mode[4:])),None)
+                elif mode.startswith("read"):
+                    n=int(mode[4:])
+                    expected=n if n<=32 else None
                 else:
-                    series=[rw(3) for _ in range(32)]
-                    require(series==[0]*32,"persistent fault not persistent")
-                    (work/"fault").unlink()
-                    require(rw(3)==2,"late readiness missing")
+                    expected=None
+                require(series==([0]*(expected-1)+[2] if expected else [0]*32),"readiness oracle")
                 # Local fixture reset, not controller/guest reset.
                 rw(6,8)
                 init()
@@ -87,7 +104,9 @@ def run(binary, output, mode):
                     (work/"fault").unlink()
                 rw(2,2)
                 require(rw(3)==2,"fresh enable not ready")
-                result={"scope":"QTest device-only","mode":mode,"series":series,
+                require(counts["cmd52"]<=1500,"total CMD52")
+                result={"scope":"QTest device-only","mode":mode,"pace_ms":pace,"series":series,
+                        "elapsed_ms":elapsed, "cmd52":counts["cmd52"],"completion_acks":counts["acks"],
                         "local_reset_fresh_enable":True}
                 (output/"result.json").write_text(json.dumps(result,sort_keys=True))
                 print(json.dumps(result,sort_keys=True))
@@ -101,5 +120,6 @@ def run(binary, output, mode):
 
 if __name__ == "__main__":
     binary=str(Path(sys.argv[1]).resolve())
-    for mode in ("delay","stuck"):
-        run(binary,Path(sys.argv[2])/mode,mode)
+    for mode in ("read31","read32","read33","time30","time31","time32","stuck"):
+        for pace in (0,1,2):
+            run(binary,Path(sys.argv[2])/f"{mode}-pace{pace}",mode,pace)

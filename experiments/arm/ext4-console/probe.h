@@ -2,6 +2,7 @@
  * Experimental single-function low-speed SDIO subset. No data transfers.
  * Only enabled after the Pi GPIO routes storage away from SDHCI.
  */
+#include "qemu/timer.h"
 static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
 {
     static const uint8_t cis[] = {
@@ -20,6 +21,7 @@ static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
     switch (r->cmd) {
     case 0:
         s->trial_state=s->trial_bus=s->trial_enable=s->trial_delay=0;
+        s->trial_ready_ns=0;
         return 0;
     case 5:
         val=0x10ff8000;
@@ -43,6 +45,7 @@ static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
             val=0x200;
         } else if (a==6 && write && (arg&8)) {
             s->trial_state=s->trial_bus=s->trial_enable=s->trial_delay=0;
+        s->trial_ready_ns=0;
         } else if (s->trial_state!=3) {
             return 0;
         } else if (a==0x110 || a==0x111) {
@@ -51,10 +54,21 @@ static size_t probe_command(SDHCIState *s, SDRequest *r, uint8_t *out)
             if (write && a==2) {
                 s->trial_enable=arg&2;
                 s->trial_delay=(active && !strcmp(fault,"delay") && (arg&2)) ? 3 : 0;
+                s->trial_ready_ns=0;
+                if (active && (arg&2)) {
+                    if (!strcmp(fault,"read31")) s->trial_delay=30;
+                    if (!strcmp(fault,"read32")) s->trial_delay=31;
+                    if (!strcmp(fault,"read33")) s->trial_delay=32;
+                    if (!strcmp(fault,"time30")) s->trial_ready_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+30000000LL;
+                    if (!strcmp(fault,"time31")) s->trial_ready_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+31000000LL;
+                    if (!strcmp(fault,"time32")) s->trial_ready_ns=qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)+32000000LL;
+                }
             }
             val=s->trial_enable;
             if (a==3 && !write && val) {
                 if (active && !strcmp(fault,"stuck")) {
+                    val=0;
+                } else if (s->trial_ready_ns && qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)<s->trial_ready_ns) {
                     val=0;
                 } else if (s->trial_delay) {
                     s->trial_delay--;

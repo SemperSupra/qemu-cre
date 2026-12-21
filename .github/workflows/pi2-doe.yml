@@ -1,0 +1,56 @@
+name: PI-2 synthetic virtual-clock versus read-count DOE
+on:
+  push:
+    branches: [rdte/pi-sdio-virtual-time-doe-20261221]
+permissions:
+  contents: read
+jobs:
+  qtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/qemu
+          ref: 9751c62358073580cbf330a4df22077a7c6a407c
+          path: donor
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/keycodemapdb
+          ref: f5772a62ec52591ff6870b7e8ef32482371f22c6
+          path: donor/subprojects/keycodemapdb
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD > evidence/source.txt
+          git -C donor rev-parse HEAD | tee evidence/donor.txt
+          grep -Fx 9751c62358073580cbf330a4df22077a7c6a407c evidence/donor.txt
+          git -C donor/subprojects/keycodemapdb rev-parse HEAD | tee evidence/keycodes.txt
+          grep -Fx f5772a62ec52591ff6870b7e8ef32482371f22c6 evidence/keycodes.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libpixman-1-dev libfdt-dev zlib1g-dev ninja-build meson python3-venv python3-tomli python3-pip device-tree-compiler
+          top=$PWD
+          cd donor
+          patch -p1 --fuzz=0 < "$top/experiments/arm/ext4-console/rc2.patch"
+          python3 "$top/experiments/arm/ext4-console/install.py"
+          sha256sum hw/gpio/bcm2835_gpio.c hw/sd/sdhci.c hw/sd/cre-probe.h > "$top/evidence/model.sha256"
+          mkdir out && cd out
+          ../configure --target-list=aarch64-softmmu --without-default-features --enable-tcg --enable-fdt=system --enable-trace-backends=log --disable-werror --disable-docs --disable-install-blobs --extra-cflags=-O1 > "$top/evidence/configure.log" 2>&1 || { tail -100 "$top/evidence/configure.log"; exit 1; }
+          ninja -j"$(nproc)" qemu-system-aarch64 > "$top/evidence/build.log" 2>&1 || { tail -80 "$top/evidence/build.log"; exit 1; }
+          sha256sum qemu-system-aarch64 > "$top/evidence/binary.sha256"
+          cd "$top"
+          timeout 180 python3 experiments/arm/ext4-console/qtest_sdio_regression.py donor/out/qemu-system-aarch64 evidence/device
+          python3 experiments/arm/ext4-console/qtest_time_oracle.py evidence/device | tee evidence/oracle.json
+          python3 -O experiments/arm/ext4-console/qtest_time_oracle.py evidence/device > evidence/oracle-optimized.json
+          cmp evidence/oracle.json evidence/oracle-optimized.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pi2-device-doe
+          path: evidence/
+          retention-days: 30
