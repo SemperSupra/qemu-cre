@@ -1,0 +1,45 @@
+name: Pi SDIO controller polling count replay
+on:
+  push:
+    branches: [rdte/pi-sdio-controller-poll-replay-20261221]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: normal
+            artifact: 17479875452
+          - lane: delay
+            artifact: 17478394374
+          - lane: timeout10
+            artifact: 17479760095
+          - lane: original100
+            artifact: 17475514557
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir originals
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "originals/$LANE.zip"
+          python3 experiments/arm/ext4-console/replay_poll_counts.py --selftest
+          python3 experiments/arm/ext4-console/replay_poll_counts.py "$LANE" "originals/$LANE.zip" | tee originals/report.txt
+          python3 -O experiments/arm/ext4-console/replay_poll_counts.py "$LANE" "originals/$LANE.zip" > originals/optimized.txt
+          cmp originals/report.txt originals/optimized.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE: ${{ matrix.lane }}
+          ARTIFACT_ID: ${{ matrix.artifact }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: controller-poll-${{ matrix.lane }}
+          path: originals/
+          retention-days: 30
