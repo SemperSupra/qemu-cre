@@ -6,10 +6,13 @@ import json,time,subprocess,shutil
 from boot import OUT,prepare,args_for,card_hash,run_capture,digest
 from verify_sd import timeline,check
 
+TIMED={"timed-early":3.2,"timed-mid":5.0,"timed-stuck":3.8}
+
 def observe(d,record):
     cursors=[0,0]
     start=time.monotonic()
     armed=released=False
+    arm_time=None
     while True:
         prompt=False
         for i in (0,1):
@@ -21,8 +24,13 @@ def observe(d,record):
             if i==1:
                 if not armed and b"CRE_ARM" in b:
                     armed=True
+                    arm_time=time.monotonic()
                     if mode!="normal":(d/"fault").touch()
                     record("arm",mode)
+                if mode in TIMED and armed and not released and time.monotonic()-arm_time>=TIMED[mode]:
+                    (d/"fault").unlink()
+                    released=True
+                    record("timed_release",dict(target=TIMED[mode],elapsed=time.monotonic()-arm_time))
                 if not released and mode in ("return","stuck") and b"CRE_BACKOFF" in b:
                     (d/"fault").unlink()
                     released=True
@@ -43,7 +51,8 @@ orig=digest(Path("board.dtb").read_bytes())
 check(orig=="f8c5188a8e16ed64455491898fc9292f5a95e849e7e9909856c4198ff1b38a01","base")
 result={}
 for mode in [sys.argv[1]]:
-    os.environ.update(CRE_SDIO="1",CRE_FAULT="silence" if mode in ("return","never","late") else mode)
+    fault="stuck" if mode=="timed-stuck" else ("silence" if mode in ("return","never","late","timed-early","timed-mid") else mode)
+    os.environ.update(CRE_SDIO="1",CRE_FAULT=fault)
     d=OUT/mode
     cmd=args_for(board,"original")
     cmd[0]=str(Path("../bin/fixed",cmd[0]).resolve())
@@ -66,6 +75,19 @@ for mode in [sys.argv[1]]:
     check(not any(r.get("rx",{}).get("event")=="RESET" for r in rows),"reset")
     ids=re.findall(rb"CRE_(?:BOOT|AFTER) ([0-9a-f-]{36})",b)
     check(len(ids)==2 and len(set(ids))==1 and b"crearm login:" in b and b"CRE_FINISHED" in b,"boot")
+    if mode in TIMED:
+        releases=[r["timed_release"] for r in rows if "timed_release" in r]
+        check(len(releases)==1 and releases[0]["target"]==TIMED[mode] and TIMED[mode]<=releases[0]["elapsed"]<=TIMED[mode]+1.0,"timing window")
+        check(3<=len(checks)<=7,"bounded attempts with observed failure")
+        for idx,(index,rc,ready,identity) in enumerate(checks):
+            check(int(index)==idx,"attempt order")
+            if idx not in (0,len(checks)-1):check(int(rc)<0 and ready==b"-1","intermediate failure")
+            else:check((rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh identity")
+        check(b"CRE_BOUND /sys/bus/sdio/drivers/cre_live" in b and re.findall(rb"CRE_FINAL rc=(-?\d+)",b)==[b"0"],"binding/final")
+        count=len(re.findall(rb"(?m)^sdhci_send_command CMD52 ARG\[",log.read_bytes()))
+        print("TIMED_RESULT",json.dumps(dict(mode=mode,release=releases[0],attempts=len(checks)-1,cmd52_total=count,observed_budget=1500)))
+        check(0<count<=1500,"observed command-budget gate")
+        continue
     if mode=="late":
         check(b"CRE_FIRST_UNBOUND" in b and b"CRE_REPROBE" in b,"late reprobe markers")
         check(len(checks)==9,"bounded two-probe attempt count")

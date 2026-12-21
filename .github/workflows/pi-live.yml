@@ -1,7 +1,7 @@
-name: Pi 3B bounded late SDIO return and persistent nonresponse
+name: Pi 3B independently timed synthetic SDIO return
 on:
   push:
-    branches: [rdte/pi-sdio-late-20261221]
+    branches: [rdte/pi-sdio-timed-20261221]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [late, never]
+        lane: [timed-early, timed-mid, timed-stuck]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
