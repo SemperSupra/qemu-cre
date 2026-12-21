@@ -4,6 +4,8 @@ set -euo pipefail
 cell="$1"; src=qualification/open-linux-graphics
 mkdir -p evidence guest/{bin,sbin,usr/bin,usr/sbin,dev,proc,sys,tmp,run}
 root="$(realpath guest)"
+mknod "$root/dev/console" c 5 1
+mknod "$root/dev/null" c 1 3
 rel="$(find /lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
 test -n "$rel"; test -f "/boot/vmlinuz-$rel"
 printf '%s\n' "$rel" > evidence/kernel.txt
@@ -31,9 +33,9 @@ elif [ "$cell" = venus ];then
   add_binary /tmp/open-venus
   add_binary /usr/lib/x86_64-linux-gnu/libvulkan_virtio.so
   mapfile -t icds < <(dpkg -L mesa-vulkan-drivers | grep -E '/virtio_icd[^/]*\.json$')
-  test "\${#icds[@]}" = 1
-  add_file "\${icds[0]}"
-  printf '%s\n' "\${icds[0]}" > "$root/venus-manifest"
+  test "${#icds[@]}" = 1
+  add_file "${icds[0]}"
+  printf '%s\n' "${icds[0]}" > "$root/venus-manifest"
 fi
 printf '%s\n' "$cell" > "$root/cell"
 cat > "$root/init" <<'INIT'
