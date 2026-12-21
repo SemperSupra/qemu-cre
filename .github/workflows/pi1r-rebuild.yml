@@ -1,0 +1,42 @@
+name: PI-1R clean synthetic rebuild from recorded pins
+on:
+  push:
+    branches: [rdte/pi-sdio-clean-rebuild-20261222]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: raspberrypi/linux
+          ref: c9052a63bb0e133439573d6eb78cfa98c36f19bf
+          path: linux
+          persist-credentials: false
+      - name: Fetch and verify exact original public synthetic artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 50909161013 --name pi1-candidate-bundle --dir reference --repo SemperSupra/qemu-cre
+          python3 experiments/arm/ext4-console/verify_bundle.py verify reference 92f86737423b96aa2819297f7f4a0c8c33d8c4bd620b62e1bda80e9d261095cb
+          grep -Fx 9be2259b31f2676e440d9bee02919a9a8fea6e5b reference/source.txt
+      - run: bash experiments/arm/ext4-console/rebuild_bundle.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pi1r-rebuild-evidence
+          path: work/evidence/
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pi1r-rebuilt-bundle
+          path: work/bundle/
+          retention-days: 30
