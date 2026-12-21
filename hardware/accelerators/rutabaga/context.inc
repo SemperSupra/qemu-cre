@@ -1,3 +1,12 @@
+#ifndef DRM_IOCTL_VIRTGPU_CONTEXT_INIT
+/* Linux virtgpu UAPI for libdrm distributions predating context init. */
+#define VIRTGPU_CONTEXT_PARAM_CAPSET_ID 1
+struct drm_virtgpu_context_set_param { uint64_t param, value; };
+struct drm_virtgpu_context_init { uint32_t num_params, pad; uint64_t ctx_set_params; };
+#define DRM_IOCTL_VIRTGPU_CONTEXT_INIT DRM_IOWR(DRM_COMMAND_BASE + 0x0b, struct drm_virtgpu_context_init)
+#endif
+_Static_assert(sizeof(struct drm_virtgpu_context_init)==16,"context ABI");
+_Static_assert(sizeof(struct drm_virtgpu_context_set_param)==16,"param ABI");
 /* CRE-07 guest v1. One independent render node open per requested capset. */
 static void context_probe(unsigned id){
  int d=open("/dev/dri/renderD128",O_RDWR);
