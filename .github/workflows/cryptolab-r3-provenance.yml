@@ -1,0 +1,48 @@
+# CryptoLab evidence verification: only public workflow source bytes; no runtime or target access.
+name: CryptoLab exact-source provenance
+on:
+  push:
+    branches: [research/cryptolab-r3-provenance]
+    paths: ['.github/workflows/cryptolab-r3-provenance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: R1
+            commit: b48197dccb1705e9cb893b37a47415ce6744037a
+            path: .github/workflows/cryptolab-r1-native-baseline.yml
+            blob: 3b53f368617f90e65644558461f198c5b7b03bc3
+            sha256: 0eebca7dd69a625553c4aacc2e276f1069892e44aa9465cd782dbd2508edaef4
+          - lane: R2
+            commit: 06c1d5d6c19bfceccab9599374551455b261ce8a
+            path: .github/workflows/cryptolab-r2-guest-binding.yml
+            blob: 1ec94b0462b90506aabd4771a28228d3c0293617
+            sha256: caefb13cdb3643b8b3da31e8a54d6da1ba7819c5d2e655de4ee99c2bf4ea0f40
+    env:
+      LANE: ${{ matrix.lane }}
+      SOURCE_COMMIT: ${{ matrix.commit }}
+      SOURCE_PATH: ${{ matrix.path }}
+      EXPECTED_BLOB: ${{ matrix.blob }}
+      EXPECTED_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - name: Fetch and verify exact public source Git object
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q verifier
+          cd verifier
+          git fetch --depth 1 --no-tags https://github.com/SemperSupra/qemu-cre.git "$SOURCE_COMMIT"
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse "FETCH_HEAD:$SOURCE_PATH")" = "$EXPECTED_BLOB"
+          git show "FETCH_HEAD:$SOURCE_PATH" > source.yml
+          test "$(git hash-object source.yml)" = "$EXPECTED_BLOB"
+          printf '%s  source.yml\n' "$EXPECTED_SHA256" | sha256sum --check
+          printf 'SOURCE_RECEIPT lane=%s commit=%s blob=%s sha256=%s bytes=%s\n' "$LANE" "$SOURCE_COMMIT" "$EXPECTED_BLOB" "$EXPECTED_SHA256" "$(wc -c < source.yml)"
+          echo "SCOPE: source readback only, no execution of retrieved workflows"
