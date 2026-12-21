@@ -1,7 +1,7 @@
-name: Pi 2B and 3B Linux storage and reset provenance
+name: Pi 3B sustained steady-state qualification
 on:
   push:
-    branches: [rdte/pi-provenance-20261221]
+    branches: [rdte/pi-steady-dwell-20261221]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [pi2, steady]
+        lane: [steady]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

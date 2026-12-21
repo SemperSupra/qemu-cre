@@ -9,6 +9,7 @@ from verify_sd import timeline,check
 def observe(d,record):
     cursors=[0,0]
     start=time.monotonic()
+    ready_at=None
     while True:
         prompt=False
         for i in (0,1):
@@ -24,7 +25,19 @@ def observe(d,record):
                 prompt |= b"CRE_STEADY" in b and b"crearm login:" in b
             else:
                 prompt |= b"CRE_RETURN " in b and b"crearm login:" in b.split(b"CRE_RETURN ")[-1]
-        if prompt or time.monotonic()-start>(40 if mode=="absent" else 360):
+        now=time.monotonic()
+        if mode=="steady":
+            if prompt and ready_at is None:
+                ready_at=now
+                record("steady_ready",dict(cursors=cursors.copy()))
+            if ready_at is not None and now-ready_at>=30:
+                record("steady_dwell",dict(seconds=now-ready_at,cursors=cursors.copy()))
+                record("window",dict(complete=True,cursors=cursors.copy()))
+                return
+            if now-start>360:
+                record("window",dict(complete=False,cursors=cursors.copy()))
+                return
+        elif prompt or now-start>(40 if mode=="absent" else 360):
             record("window",dict(complete=prompt,cursors=cursors))
             return
         time.sleep(.1)
@@ -66,6 +79,12 @@ for mode in (["absent",lane] if lane=="pi2" else [lane]):
     if mode=="absent":
         check(b"Waiting for root device" in b and b"VFS: Mounted root" not in b and not reset,"absence")
         continue
+    if mode=="steady":
+        dwell=[r["steady_dwell"] for r in rows if "steady_dwell" in r]
+        windows=[r["window"] for r in rows if "window" in r]
+        check(len(dwell)==1 and dwell[0]["seconds"]>=30 and len(windows)==1 and windows[0]["complete"],"steady dwell")
+        check(b"CRE_STEADY" in b and b"CRE_REQUEST_REBOOT" not in b,"steady branch")
+        print("STEADY_DWELL_SECONDS",dwell[0]["seconds"])
     n=1 if mode=="steady" else 2
     check(reset==[dict(guest=True,reason="guest-reset")]*(n-1),"origin")
     check(len(set(ids))==len(ids)==n and b.count(b"CRE_SECTOR "+sector.encode())==n,"storage")
