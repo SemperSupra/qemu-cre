@@ -1,0 +1,43 @@
+name: Pi independent original archive replay
+on:
+  push:
+    branches: [rdte/pi-replay-20261221]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: steady
+            artifact: 17476397244
+          - lane: late
+            artifact: 17477080560
+          - lane: never
+            artifact: 17476151428
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch already-public original
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ matrix.artifact }}
+        run: |
+          mkdir -p originals
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "originals/${{ matrix.lane }}.zip"
+      - name: Replay original with independent oracle
+        run: |
+          set -o pipefail
+          python3 -B experiments/arm/ext4-console/replay_public.py "${{ matrix.lane }}" "originals/${{ matrix.lane }}.zip" | tee originals/result.json
+          python3 -OB experiments/arm/ext4-console/replay_public.py "${{ matrix.lane }}" "originals/${{ matrix.lane }}.zip" | cmp - originals/result.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: original-replay-${{ matrix.lane }}
+          path: originals/
+          retention-days: 30
