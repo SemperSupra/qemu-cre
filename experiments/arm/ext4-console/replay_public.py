@@ -4,9 +4,9 @@ from collections import Counter
 import hashlib, io, json, pathlib, re, sys, zipfile
 
 PINS = {
-    "steady": (17476397244, 19568, "55b89b20296bf9be5b0c3428360b1e62d59541e150520ae87f5017e1614c87af", "cb9db3712050933aa9fff67bf4845339306d4bcc"),
-    "late": (17477080560, 21850, "ebf630e956f33819a9c3b970934a34a8bbe77b387a94d04f643ec245995f4e80", "3b751fd7fc8588289b1d9c97ca6d2ff3585a81c2"),
-    "never": (17476151428, 21477, "cb81b4b7225634565caee79615ce2f4951d8315160848431286d77afd8a5e0e6", "3b751fd7fc8588289b1d9c97ca6d2ff3585a81c2"),
+    "timed-early": (17476862878, 21581, "137287b672464e616538a20aeb10e04fe092cd33bd0c69b6711b6bb069362d9d", "ab7562e9f77723d2c5bd7fdc4e245fb89c5ca415"),
+    "timed-mid": (17477731832, 21307, "673f3d823368a751f03aa2024d60b964736f190c9e8c56ba95b2e87217c512cd", "ab7562e9f77723d2c5bd7fdc4e245fb89c5ca415"),
+    "timed-stuck": (17475514557, 34406, "5ebecaf36dbaaa17eac63fa53aa4bad482c42db231ecd679c3f32424ec9ab16a", "ab7562e9f77723d2c5bd7fdc4e245fb89c5ca415"),
 }
 def require(ok, what):
     if not ok: raise ValueError(what)
@@ -62,7 +62,7 @@ def replay(lane,path):
                 p=r["uart"];c=p["channel"]
                 require(c in (0,1) and p["start"]==cursors[c] and cursors[c]<p["end"]<=len(uart[c]) and sha(uart[c][:p["end"]])==p["sha256"],"UART prefix")
                 cursors[c]=p["end"]
-            for key in ("arm","late_release","steady_ready","steady_dwell","window"):
+            for key in ("arm","timed_release","window"):
                 if key in r: snapshots[key]=tuple(cursors)
         w=one(rows,"window")
         require(w["window"]["complete"] and tuple(w["window"]["cursors"])==snapshots["window"],"complete window")
@@ -70,29 +70,22 @@ def replay(lane,path):
         ids=re.findall(rb"CRE_(?:BOOT|AFTER) ([0-9a-f-]{36})",b)
         require(b"crearm login:" in b,"login")
         result={"lane":lane,"artifact_id":aid,"sha256":pin,"members":len(names),"reset":0,"exit":0}
-        if lane=="steady":
-            ready=one(rows,"steady_ready");dwell=one(rows,"steady_dwell")
-            require(dwell["ns"]-ready["ns"]>=30_000_000_000 and dwell["steady_dwell"]["seconds"]>=30,"dwell")
-            require(any(b"CRE_STEADY" in u[:c] and b"crearm login:" in u[:c] for u,c in zip(uart,snapshots["steady_ready"])),"readiness prefix")
-            require(len(ids)==1 and b"CRE_REQUEST_REBOOT" not in b and b"CRE_PM expired" not in get("stderr"),"steady outcome")
-            result["dwell_s"]=(dwell["ns"]-ready["ns"])/1e9
-        else:
+        if lane in PINS:
             require(len(ids)==2 and len(set(ids))==1 and b"CRE_FINISHED" in b,"same boot")
             require(b"CRE_ARM" in b[:snapshots["arm"][1]],"arm prefix")
+            arm=one(rows,"arm");release=one(rows,"timed_release")
+            target,expected_count={"timed-early":(3.2,76),"timed-mid":(5.0,76),"timed-stuck":(3.8,4191)}[lane]
+            elapsed=release["timed_release"]["elapsed"]
+            require(release["timed_release"]["target"]==target and target<=elapsed<=target+1,"release timing")
+            require(abs((release["ns"]-arm["ns"])/1e9-elapsed)<0.1,"independent timestamp agreement")
             observed=re.findall(rb"CRE_TRY (\d+) rc=(-?\d+) ready=(-?\d+) id=([-0-9,]+)",b)
-            expected=list(range(7))+([0,1] if lane=="late" else [])
-            require([int(v[0]) for v in observed]==expected,"attempt bound/order")
+            require([int(v[0]) for v in observed]==list(range(5)),"attempt bound/order")
             for n,(_,rc,ready,identity) in enumerate(observed):
-                require((int(rc)<0 and ready==b"-1") if 1<=n<=6 else (rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh/failure result")
-            finals=re.findall(rb"CRE_FINAL rc=(-?\d+)",b)
-            if lane=="late":
-                release=one(rows,"late_release")
-                prefix=b[:snapshots["late_release"][1]]
-                require(b"CRE_FIRST_UNBOUND" in prefix and b"CRE_REPROBE" not in prefix and re.search(rb"CRE_FINAL rc=-\d+",prefix),"release after exhaustion before reprobe")
-                require(len(finals)==2 and int(finals[0])<0 and finals[1]==b"0" and b.index(b"CRE_FIRST_UNBOUND")<b.index(b"CRE_REPROBE") and b"CRE_BOUND /sys/bus/sdio/drivers/cre_live" in b,"late order/binding")
-            else:
-                require(len(finals)==1 and int(finals[0])<0 and b"CRE_UNBOUND" in b and not any("late_release" in r or "release" in r for r in rows),"permanent containment")
-            result["attempts"]=len(observed)
+                require((int(rc)<0 and ready==b"-1") if 1<=n<=3 else (rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh/failure result")
+            require(re.findall(rb"CRE_FINAL rc=(-?\d+)",b)==[b"0"] and b"CRE_BOUND /sys/bus/sdio/drivers/cre_live" in b,"binding")
+            count=len(re.findall(rb"(?m)^sdhci_send_command CMD52 ARG\[",get("stderr")))
+            require(count==expected_count and (count<=1500)==(lane!="timed-stuck"),"exact historical budget result")
+            result.update(attempts=len(observed)-1,release_elapsed_s=elapsed,cmd52_total=count,budget=1500,budget_pass=count<=1500)
             blocks=re.split(rb"(?m)(?=^sdhci_access wr32: addr\[0x0008\] <- )",get("stderr"))
             counts=Counter(); categories=Counter(); before_counts=Counter(); anomalies=[]; extra_lows=0
             for block_number,block in enumerate(blocks):

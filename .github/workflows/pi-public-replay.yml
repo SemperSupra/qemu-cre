@@ -1,7 +1,7 @@
-name: Pi independent original archive replay
+name: Pi timed SDIO original evidence replay
 on:
   push:
-    branches: [rdte/pi-replay-20261221]
+    branches: [rdte/pi-sdio-timed-replay-20261221]
 permissions:
   contents: read
   actions: read
@@ -13,29 +13,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: late
-            artifact: 17477080560
-          - lane: never
-            artifact: 17476151428
+          - lane: timed-early
+            artifact: 17476862878
+          - lane: timed-mid
+            artifact: 17477731832
+          - lane: timed-stuck
+            artifact: 17475514557
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Fetch already-public original
+      - run: |
+          set -euo pipefail
+          mkdir originals
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "originals/$LANE.zip"
+          python3 experiments/arm/ext4-console/replay_public.py "$LANE" "originals/$LANE.zip" | tee originals/report.txt
+          python3 -O experiments/arm/ext4-console/replay_public.py "$LANE" "originals/$LANE.zip" > originals/optimized.txt
+          cmp originals/report.txt originals/optimized.txt
         env:
           GH_TOKEN: ${{ github.token }}
+          LANE: ${{ matrix.lane }}
           ARTIFACT_ID: ${{ matrix.artifact }}
-        run: |
-          mkdir -p originals
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "originals/${{ matrix.lane }}.zip"
-      - name: Replay original with independent oracle
-        run: |
-          set -o pipefail
-          python3 -B experiments/arm/ext4-console/replay_public.py "${{ matrix.lane }}" "originals/${{ matrix.lane }}.zip" | tee originals/result.json
-          python3 -OB experiments/arm/ext4-console/replay_public.py "${{ matrix.lane }}" "originals/${{ matrix.lane }}.zip" | cmp - originals/result.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: original-replay-${{ matrix.lane }}
+          name: timed-replay-${{ matrix.lane }}
           path: originals/
           retention-days: 30
