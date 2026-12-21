@@ -2,13 +2,15 @@ set -euo pipefail
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 test -c /dev/kvm
 sudo chown "$USER" /dev/kvm
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxi6 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libgl1 libasound2t64 >/tmp/deps
 pkg='system-images;android-34;google_apis;x86_64'
 sdkmanager "platform-tools" "emulator" "$pkg" >/tmp/install || { tail -c 800 /tmp/install;exit 1; }
-emulator -version
+emulator -version || true
 printf "no\n" | avdmanager create avd -n test34 -k "$pkg" --force
 compiler=$(find "$ANDROID_HOME/ndk" -name x86_64-linux-android34-clang |sort -V|tail -1)
 "$compiler" hardware/accelerators/rutabaga/pixels.c -o /tmp/pixels -landroid -lEGL -lGLESv2
-emulator -avd test34 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 3072 >/tmp/emulator.log 2>&1 &
+emulator -avd test34 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 >/tmp/emulator.log 2>&1 &
 emu=$!
 trap 'kill "$emu" || true' EXIT
 timeout 130 adb wait-for-device || { tail -20 /tmp/emulator.log;exit 1; }
