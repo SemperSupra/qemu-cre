@@ -1,7 +1,7 @@
-name: Pi 3B count-bounded synthetic SDIO module preparation repair
+name: Pi 3B count-bounded persistent SDIO nonresponse
 on:
   push:
-    branches: [rdte/pi-sdio-pollcap-modprep-20261221]
+    branches: [rdte/pi-sdio-pollcap-persistent-20261221]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [delay, timed-stuck]
+        lane: [never-stuck]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
