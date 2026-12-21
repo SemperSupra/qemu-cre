@@ -7,12 +7,19 @@ sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libxcomposite1
 pkg='system-images;android-34;google_apis;x86_64'
 sdkmanager "platform-tools" "emulator" "$pkg" >/tmp/install || { tail -c 800 /tmp/install;exit 1; }
 emulator -version || true
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 printf "no\n" | avdmanager create avd -n test34 -k "$pkg" --force
+ini=$(find "$HOME" -name test34.ini -print -quit)
+test -f "$ini"
+export ANDROID_AVD_HOME=$(dirname "$ini")
+emulator -list-avds
 compiler=$(find "$ANDROID_HOME/ndk" -name x86_64-linux-android34-clang |sort -V|tail -1)
 "$compiler" hardware/accelerators/rutabaga/pixels.c -o /tmp/pixels -landroid -lEGL -lGLESv2
 emulator -avd test34 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 >/tmp/emulator.log 2>&1 &
 emu=$!
 trap 'kill "$emu" || true' EXIT
+for i in {1..5};do sleep 2;kill -0 $emu || { tail -25 /tmp/emulator.log;exit 1; };done
 timeout 130 adb wait-for-device || { tail -20 /tmp/emulator.log;exit 1; }
 for i in {1..120};do if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]];then break;fi;sleep 2;done
 adb shell getprop ro.build.fingerprint

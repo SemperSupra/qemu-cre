@@ -25,13 +25,19 @@ static void context_probe(unsigned id){
     int other=open("/dev/dri/renderD128",O_RDWR);
     struct drm_prime_handle p={.handle=r.bo_handle,.flags=DRM_CLOEXEC|DRM_RDWR};
     struct drm_gem_close a={.handle=r.bo_handle};
-    if(other>=0 && ioctl(d,DRM_IOCTL_PRIME_HANDLE_TO_FD,&p)==0){
+    int rc1=ioctl(d,DRM_IOCTL_PRIME_HANDLE_TO_FD,&p);
+    printf("EXPORT %u %d %d other %d\n",id,rc1,rc1?errno:0,other);
+    if(other>=0 && !rc1){
       int shared=p.fd;p.handle=0;
-      if(ioctl(other,DRM_IOCTL_PRIME_FD_TO_HANDLE,&p)==0 && p.handle){
+      int rc2=ioctl(other,DRM_IOCTL_PRIME_FD_TO_HANDLE,&p);
+      printf("IMPORT %u %d %d handle %u\n",id,rc2,rc2?errno:0,p.handle);
+      if(!rc2 && p.handle){
         struct drm_gem_close b={.handle=p.handle};
         if(!ioctl(d,DRM_IOCTL_GEM_CLOSE,&a) && !ioctl(other,DRM_IOCTL_GEM_CLOSE,&b)){
           errno=0;
-          if(ioctl(other,DRM_IOCTL_GEM_CLOSE,&b)==-1 && errno==ENOENT)printf("PRIME %u OK\n",id);
+          int rc3=ioctl(other,DRM_IOCTL_GEM_CLOSE,&b),err=errno;
+          printf("RECLOSE %u %d %d\n",id,rc3,err);
+          if(rc3==-1 && (err==ENOENT || err==EINVAL))printf("PRIME %u OK\n",id);
         }
       }
       close(shared);
