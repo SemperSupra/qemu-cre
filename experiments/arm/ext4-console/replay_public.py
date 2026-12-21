@@ -4,9 +4,9 @@ from collections import Counter
 import hashlib, io, json, pathlib, re, sys, zipfile
 
 PINS = {
-    "timed-early": (17476862878, 21581, "137287b672464e616538a20aeb10e04fe092cd33bd0c69b6711b6bb069362d9d", "ab7562e9f77723d2c5bd7fdc4e245fb89c5ca415"),
-    "timed-mid": (17477731832, 21307, "673f3d823368a751f03aa2024d60b964736f190c9e8c56ba95b2e87217c512cd", "ab7562e9f77723d2c5bd7fdc4e245fb89c5ca415"),
-    "timed-stuck": (17475514557, 34406, "5ebecaf36dbaaa17eac63fa53aa4bad482c42db231ecd679c3f32424ec9ab16a", "ab7562e9f77723d2c5bd7fdc4e245fb89c5ca415"),
+    "normal": (17479875452, 21221, "19d71d5c7f5ce7edd860c23c2abab0e34726034386a1c40ed367158a4bef37b3", "6da5d647169d663b2f94afa2a1866eedc5b95679"),
+    "delay": (17478394374, 20934, "29265c9b462151209edec1c32c47af4971dcb4a353879b2cb7f7fdf3b9941123", "6da5d647169d663b2f94afa2a1866eedc5b95679"),
+    "timed-stuck": (17479760095, 23104, "fd3063a97ba248037eb3c4bf0ef387b4d54d6688b8bdc7d2a0294bbccfe605fa", "6da5d647169d663b2f94afa2a1866eedc5b95679"),
 }
 def require(ok, what):
     if not ok: raise ValueError(what)
@@ -73,18 +73,26 @@ def replay(lane,path):
         if lane in PINS:
             require(len(ids)==2 and len(set(ids))==1 and b"CRE_FINISHED" in b,"same boot")
             require(b"CRE_ARM" in b[:snapshots["arm"][1]],"arm prefix")
-            arm=one(rows,"arm");release=one(rows,"timed_release")
-            target,expected_count={"timed-early":(3.2,76),"timed-mid":(5.0,76),"timed-stuck":(3.8,4191)}[lane]
-            elapsed=release["timed_release"]["elapsed"]
-            require(release["timed_release"]["target"]==target and target<=elapsed<=target+1,"release timing")
-            require(abs((release["ns"]-arm["ns"])/1e9-elapsed)<0.1,"independent timestamp agreement")
+            arm=one(rows,"arm")
+            require(arm["arm"]==lane,"fault mode")
+            expected_count={"normal":73,"delay":76,"timed-stuck":626}[lane]
+            elapsed=None
+            if lane=="timed-stuck":
+                release=one(rows,"timed_release")
+                target=3.8
+                elapsed=release["timed_release"]["elapsed"]
+                require(release["timed_release"]["target"]==target and target<=elapsed<=target+1,"release timing")
+                require(abs((release["ns"]-arm["ns"])/1e9-elapsed)<0.1,"independent timestamp agreement")
+            else:
+                require(not any("timed_release" in row or "release" in row or "late_release" in row for row in rows),"unexpected host release")
             observed=re.findall(rb"CRE_TRY (\d+) rc=(-?\d+) ready=(-?\d+) id=([-0-9,]+)",b)
-            require([int(v[0]) for v in observed]==list(range(5)),"attempt bound/order")
+            expected_attempts=4 if lane=="timed-stuck" else 1
+            require([int(v[0]) for v in observed]==list(range(expected_attempts+1)),"attempt bound/order")
             for n,(_,rc,ready,identity) in enumerate(observed):
-                require((int(rc)<0 and ready==b"-1") if 1<=n<=3 else (rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh/failure result")
+                require((int(rc)<0 and ready==b"-1") if lane=="timed-stuck" and 1<=n<=3 else (rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh/failure result")
             require(re.findall(rb"CRE_FINAL rc=(-?\d+)",b)==[b"0"] and b"CRE_BOUND /sys/bus/sdio/drivers/cre_live" in b,"binding")
             count=len(re.findall(rb"(?m)^sdhci_send_command CMD52 ARG\[",get("stderr")))
-            require(count==expected_count and (count<=1500)==(lane!="timed-stuck"),"exact historical budget result")
+            require(count==expected_count and 0<count<=1500,"exact producer count and budget gate")
             result.update(attempts=len(observed)-1,release_elapsed_s=elapsed,cmd52_total=count,budget=1500,budget_pass=count<=1500)
             blocks=re.split(rb"(?m)(?=^sdhci_access wr32: addr\[0x0008\] <- )",get("stderr"))
             counts=Counter(); categories=Counter(); before_counts=Counter(); anomalies=[]; extra_lows=0

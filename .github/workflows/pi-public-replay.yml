@@ -1,7 +1,7 @@
-name: Pi timed SDIO original evidence replay
+name: Pi 10ms SDIO original evidence replay
 on:
   push:
-    branches: [rdte/pi-sdio-timed-replay-20261221]
+    branches: [rdte/pi-sdio-timeout10-replay-20261221]
 permissions:
   contents: read
   actions: read
@@ -13,12 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: timed-early
-            artifact: 17476862878
-          - lane: timed-mid
-            artifact: 17477731832
+          - lane: normal
+            artifact: 17479875452
+          - lane: delay
+            artifact: 17478394374
           - lane: timed-stuck
-            artifact: 17475514557
+            artifact: 17479760095
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -37,6 +37,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: timed-replay-${{ matrix.lane }}
+          name: timeout10-replay-${{ matrix.lane }}
           path: originals/
           retention-days: 30
