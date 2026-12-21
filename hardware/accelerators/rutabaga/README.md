@@ -1,0 +1,7 @@
+# CRE-07 · rutabaga.context/v1
+
+Candidate for graphics integration. From a clean checkout on a disposable standard Ubuntu 24.04 runner create out/ and run bash hardware/accelerators/rutabaga/run.sh. Requires sudo package installation and Docker. Only public stock ARM64 Debian Linux and synthetic graphics requests. No private inputs.
+
+This unstacked experiment consumes [producer #1628](https://github.com/SemperSupra/agent-dispatch/pull/1628) at 81919b58a273bff4cdbfdef0e53d28cf8f14189f through pinned source digests. Source remains with its owner. New check and guest extension are repository-local candidates, SPDX NOASSERTION pending maintainer review. No external redistribution grant. QEMU GPL-2.0, Rutabaga BSD-3-Clause, gfxstream Apache-2.0 subject to upstream notices. No compiled images in the receipts.
+
+Inputs are requests for capability IDs 8 and 9. Outputs are out/plain.serial and out/android.serial plus host logs. check.py requires negative plain controls and positive DRM context and resource handles. Exit zero establishes guest ioctl acceptance only. It cannot certify rendered pixels or service stability. Failure to compile, unavailable device, missing negative or stale evidence blocks admission. Preserve the workflow artifact digest and run in the PR before release review. CRE-07 maintainer owns release. Consumer integration pending.
