@@ -165,8 +165,17 @@ points = ("before", "after", "unacked", "control")
 
 def combined():
     results = []
+    launches = []
+    qemu = Path(shutil.which("qemu-system-x86_64")).resolve()
+
+    def audit(event, args):
+        if event == "subprocess.Popen" and Path(args[0]).resolve() == qemu:
+            launches.append(len(results))
+
+    sys.addaudithook(audit)
     for left, right, mode, point in itertools.product((0,1), (0,1), ("current","absent","stale"), points):
         with tempfile.TemporaryDirectory() as tmp:
+            count = len(launches)
             stores, old = init(Path(tmp) / "cell")
             for i, current in enumerate((left, right)):
                 if not current:
@@ -174,7 +183,7 @@ def combined():
             sid = grant(stores[2], mode)
             expected = mode if mode != "current" else (3 if left and right else "history")
             check(sid == expected, "admission")
-            dest = root / point
+            dest = root / (point if sid == 3 else f"denied-{len(results)}")
             evidence = None
             if sid == 3:
                 events, port = launch(sid, point, dest, False)
@@ -184,7 +193,9 @@ def combined():
                 shutil.copyfile(local.journal, dest / "witness.db")
             else:
                 check(not dest.exists(), "denial launched")
+            check(len(launches) - count == int(sid == 3), "launch delta")
             results.append([left, right, mode, point, sid, evidence])
+    launcher.record(root / "launches.json", launches)
     return results
 
 
