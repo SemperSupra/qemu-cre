@@ -1,0 +1,77 @@
+name: CryptoLab stock upstream hash compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cryptolab-r5-stock-hash.yml'
+permissions:
+  contents: read
+jobs:
+  stock-hash:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '8.2.2'
+            source: 11aa0b1ff115b86160c4d37e7c37e6a6b13b77ea
+            test_blob: 1f4abb822b6140bc49200921e686078c90fa11a6
+          - version: '10.2.0'
+            source: 698104725efad4b29079d857dfdebbd804e34c99
+            test_blob: 8fee1593f940c8536d8bb14c84a27fb62d358310
+    steps:
+      - name: Install ordinary public upstream build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential git meson ninja-build pkg-config python3-venv python3-setuptools libglib2.0-dev libpixman-1-dev nettle-dev libgnutls28-dev
+      - name: Qualify unmodified upstream host hash unit suite
+        env:
+          QEMU_VERSION: ${{ matrix.version }}
+          QEMU_SOURCE: ${{ matrix.source }}
+          TEST_BLOB: ${{ matrix.test_blob }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public-hash-receipt public-hash-executable
+          receipt="$PWD/public-hash-receipt"
+          executable="$PWD/public-hash-executable"
+          git clone --depth 1 --branch "v$QEMU_VERSION" https://github.com/qemu/qemu.git upstream
+          cd upstream
+          test "$(git rev-parse HEAD)" = "$QEMU_SOURCE"
+          test "$(cat VERSION)" = "$QEMU_VERSION"
+          test "$(git hash-object tests/unit/test-crypto-hash.c)" = "$TEST_BLOB"
+          cp tests/unit/test-crypto-hash.c "$receipt/test-source.c"
+          cp VERSION COPYING "$receipt/"
+          {
+            printf 'upstream_version=%s\nupstream_commit=%s\nunit_source_blob=%s\n' "$QEMU_VERSION" "$QEMU_SOURCE" "$TEST_BLOB"
+            printf 'test_scope=upstream host hash unit suite only\n'
+            uname -m
+            dpkg-query -W build-essential git meson ninja-build pkg-config python3-venv python3-setuptools libglib2.0-dev libpixman-1-dev nettle-dev libgnutls28-dev
+            gcc --version | head -n 1
+            printf '%s\n' 'configure: --disable-system --disable-user --enable-tools --disable-docs --disable-werror --enable-gnutls'
+          } > "$receipt/build-info.txt"
+          mkdir build
+          cd build
+          ../configure --disable-system --disable-user --enable-tools --disable-docs --disable-werror --enable-gnutls
+          ninja -j 4 tests/unit/test-crypto-hash
+          cp tests/unit/test-crypto-hash "$executable/test-crypto-hash"
+          (cd "$executable"; sha256sum test-crypto-hash) > "$receipt/binary.sha256"
+          tests/unit/test-crypto-hash --verbose | tee "$receipt/test.log"
+          (cd "$receipt"; sha256sum VERSION COPYING test-source.c build-info.txt binary.sha256 test.log) > "$receipt/manifest.sha256"
+          cat "$receipt/build-info.txt" "$receipt/binary.sha256" "$receipt/manifest.sha256"
+          printf '%s\n' 'STOCK_HOST_HASH_SUITE_COMPLETE'
+      - name: Retain original source and test receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qemu-hash-receipt-${{ matrix.version }}
+          path: public-hash-receipt/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Retain original upstream test binary separately
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qemu-hash-executable-${{ matrix.version }}
+          path: public-hash-executable/
+          if-no-files-found: error
+          retention-days: 14
