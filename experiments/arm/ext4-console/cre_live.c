@@ -30,7 +30,7 @@ static int live_probe(struct sdio_func *f, const struct sdio_device_id *id)
 {
     int n, ret;
     unsigned int saved = f->enable_timeout;
-    f->enable_timeout = 100;
+    f->enable_timeout = 10;
     ret = attempt(f, 0);
     if (ret)
         goto done;

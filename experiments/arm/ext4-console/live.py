@@ -108,3 +108,6 @@ for mode in [sys.argv[1]]:
         if 1<=n<=failures:check(int(rc)<0 and ready==b"-1","false success")
         else:check((rc,ready,identity)==(b"0",b"2",b"254,255,1"),"fresh identity")
     check((b"CRE_UNBOUND" in b) if mode=="never" else (b"CRE_BOUND /sys/bus/sdio/drivers/cre_live" in b),"binding")
+    count=len(re.findall(rb"(?m)^sdhci_send_command CMD52 ARG\[",log.read_bytes()))
+    print("TIMEOUT_RESULT",json.dumps(dict(mode=mode,timeout_ms=10,attempts=len(checks)-1,cmd52_total=count,observed_budget=1500)))
+    check(0<count<=1500,"observed command-budget gate")

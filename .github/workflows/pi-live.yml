@@ -1,7 +1,7 @@
-name: Pi 3B independently timed synthetic SDIO return
+name: Pi 3B 10ms synthetic SDIO timeout
 on:
   push:
-    branches: [rdte/pi-sdio-timed-20261221]
+    branches: [rdte/pi-sdio-timeout10-20261221]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [timed-early, timed-mid, timed-stuck]
+        lane: [normal, delay, timed-stuck]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
