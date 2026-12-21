@@ -15,6 +15,7 @@ def observe(d,record):
             b=(d/f"uart{i}").read_bytes()
             check(cursors[i]<=len(b)<=2**20,"bounds")
             if len(b)>cursors[i]:
+                record("cursor",dict(stderr=(d/"stderr").stat().st_size,channel=i))
                 record("uart",dict(channel=i,start=cursors[i],end=len(b),sha256=digest(b)))
                 cursors[i]=len(b)
             if mode=="absent":
@@ -44,6 +45,19 @@ for mode in (["absent",lane] if lane=="pi2" else [lane]):
     check(card_hash()==card,"backing")
     (d/"after.sha256").write_text(card)
     rows=list(map(json.loads,(d/"qmp.jsonl").read_text().splitlines()))
+    log=d/"stderr"
+    import collections
+    all_lines=pm_lines=log.read_bytes().splitlines(True)
+    totals=collections.Counter()
+    for line in all_lines:
+        if line.startswith(b"SD_CMD "):totals[str(int(line.split()[1],16)&63)]+=1
+    bounds=[r["cursor"]["stderr"] for r in rows if "cursor" in r]
+    raw=log.read_bytes()
+    import gzip
+    (d/"sd.gz").write_bytes(gzip.compress(raw,mtime=0))
+    windows=[raw[max(0,n-640):n].decode(errors="replace") for n in bounds]
+    (d/"sd.json").write_text(json.dumps(dict(commands=totals,windows=windows,edges=raw.count(b"SD_EDGE "),failed=sum(bool(int(l.split()[1],16)&0x4000) for l in all_lines if l.startswith(b"SD_END ")),trace_sha=digest(raw))))
+    log.write_bytes(b"".join(l for l in pm_lines if not l.startswith(b"SD_")))
     reset=[r["rx"]["data"] for r in rows if r.get("rx",{}).get("event")=="RESET"]
     b=(d/("uart0" if board=="raspi2b" else "uart1")).read_bytes()
     pm=(d/"stderr").read_bytes()

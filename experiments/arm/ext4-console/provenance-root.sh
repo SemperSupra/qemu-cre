@@ -125,7 +125,8 @@ read -r boot < /proc/sys/kernel/random/boot_id
 echo "CRE_BOOT $boot"
 hash=$(dd if=/dev/mmcblk0 bs=512 count=1 status=none | sha256sum)
 echo "CRE_SECTOR $hash"
-if grep -qw cresteady /proc/cmdline; then
+read -r bootargs < /proc/cmdline
+if test "${bootargs#*cresteady}" != "$bootargs"; then
     echo CRE_STEADY
 elif test -f /var/lib/cre-first; then
     echo "CRE_RETURN $(cat /var/lib/cre-first)"

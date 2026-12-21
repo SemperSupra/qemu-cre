@@ -1,0 +1,25 @@
+--- a/hw/sd/bcm2835_sdhost.c
++++ b/hw/sd/bcm2835_sdhost.c
+@@ -105,6 +105,11 @@
+ {
+     uint32_t irq = s->status &
+         (SDHSTS_BUSY_IRPT | SDHSTS_BLOCK_IRPT | SDHSTS_SDIO_IRPT);
++    static uint32_t last;
++    if (last != irq) {
++        fprintf(stderr, "SD_EDGE %x\n", (unsigned)irq);
++        last = irq;
++    }
+     trace_bcm2835_sdhost_update_irq(irq);
+     qemu_set_irq(s->irq, !!irq);
+ }
+@@ -317,8 +322,10 @@
+     case SDCMD:
+         s->cmd = value;
+         if (value & SDCMD_NEW_FLAG) {
++            fprintf(stderr, "SD_CMD %x %x %x\n", (unsigned)value, (unsigned)s->status, (unsigned)s->config);
+             bcm2835_sdhost_send_command(s);
+             bcm2835_sdhost_fifo_run(s);
++            fprintf(stderr, "SD_END %x %x\n", (unsigned)s->cmd, (unsigned)s->status);
+             s->cmd &= ~SDCMD_NEW_FLAG;
+         }
+         break;

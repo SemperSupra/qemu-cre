@@ -21,6 +21,7 @@ here=$top/experiments/arm/ext4-console
 cd ..
 patch -p1 --fuzz=0 < "$here/rc2.patch"
 patch -p1 --fuzz=0 < "$here/pm.patch"
+patch -p1 --fuzz=0 < "$here/sd.patch"
 cd out
 ninja -j"$(nproc)" qemu-system-aarch64 > build.log 2>&1 || { tail -50 build.log; exit 1; }
 cd "$top"
