@@ -23,7 +23,11 @@ jobs:
       - name: Observe Vulkan software device
         run: |
           set -eu
-          export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          dpkg-query -L mesa-vulkan-drivers > evidence/installed-paths.txt
+          mapfile -t manifests < <(grep -E '^/usr/share/vulkan/icd.d/lvp_icd(\.[[:alnum:]_]+)?\.json$' evidence/installed-paths.txt || true)
+          printf '%s\n' "${manifests[@]}" > evidence/manifest-candidates.txt
+          test "${#manifests[@]}" -eq 1
+          export VK_DRIVER_FILES="${manifests[0]}"
           test -r "$VK_DRIVER_FILES"
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           trap 'rmdir "$XDG_RUNTIME_DIR" || true' EXIT
