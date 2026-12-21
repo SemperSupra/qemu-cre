@@ -23,7 +23,7 @@ for i in {1..5};do sleep 2;kill -0 $emu || { tail -25 /tmp/emulator.log;exit 1; 
 timeout 130 adb wait-for-device || { tail -20 /tmp/emulator.log;exit 1; }
 for i in {1..120};do if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]];then break;fi;sleep 2;done
 adb shell getprop ro.build.fingerprint
-adb shell 'for x in /sys/bus/pci/devices/*; do echo "$x"; cat "$x/vendor" "$x/device"; readlink "$x/driver"; done; ls -l /dev/*goldfish*; getprop ro.boot.qemu.gltransport' || true
+adb shell 'for x in /sys/bus/pci/devices/*; do echo "$x";  readlink "$x/driver"; done; ls -l /dev/*goldfish*; getprop ro.boot.qemu.gltransport' || true
 adb shell dumpsys SurfaceFlinger > /tmp/sf
 grep -iE 'GLES:|HWC display' /tmp/sf |head -5 || true
 adb push /tmp/pixels /data/local/tmp/pixels
@@ -34,3 +34,19 @@ sleep 30
 test -n "$first" && test "$first" = "$(adb shell pidof surfaceflinger)" || exit 1
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 echo SF_ENDPOINTS_OK
+before=$(adb shell cat /proc/sys/kernel/random/boot_id)
+test -n "$before"
+adb reboot
+timeout 130 adb wait-for-device
+for i in {1..120};do if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]];then break;fi;sleep 2;done
+test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+after=$(adb shell cat /proc/sys/kernel/random/boot_id)
+test -n "$after" && test "$before" != "$after"
+echo REBOOT_CHANGED
+adb shell 'ls -l /dev/goldfish_address_space && ls /sys/bus/pci/drivers/goldfish_address_space/'
+next=$(adb shell pidof surfaceflinger)
+echo "SF $next"
+adb shell /data/local/tmp/pixels
+sleep 30
+test -n "$next" && test "$next" = "$(adb shell pidof surfaceflinger)" || exit 1
+echo REBOOT_SF_ENDPOINTS_OK
