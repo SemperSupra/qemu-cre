@@ -4,8 +4,6 @@ set -euo pipefail
 cell="$1"; src=qualification/open-linux-graphics
 mkdir -p evidence guest/{bin,sbin,usr/bin,usr/sbin,dev,proc,sys,tmp,run}
 root="$(realpath guest)"
-mknod "$root/dev/console" c 5 1
-mknod "$root/dev/null" c 1 3
 rel="$(find /lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
 test -n "$rel"; test -f "/boot/vmlinuz-$rel"
 printf '%s\n' "$rel" > evidence/kernel.txt
@@ -59,5 +57,16 @@ echo "FIXTURE_EXIT=$rc"
 while :; do sleep 2;done
 INIT
 chmod +x "$root/init"
-(cd "$root"; find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1) > guest.cpio.gz
+(cd "$root"; find . -print0 | cpio --null -o -H newc 2>/dev/null) > guest.cpio
+# Add only synthetic initramfs device-node metadata, not host device nodes.
+python3 - <<'PY' >> guest.cpio
+import sys
+def entry(name,mode,ino,major=0,minor=0):
+    name=name.encode()+b"\x00"
+    fields=[ino,mode,0,0,1,0,0,0,0,major,minor,len(name),0]
+    b=b"070701"+b"".join(f"{n:08x}".encode() for n in fields)+name
+    return b+b"\x00"*((-len(b))%4)
+sys.stdout.buffer.write(entry("dev/console",0o20600,1,5,1)+entry("dev/null",0o20666,2,1,3)+entry("TRAILER!!!",0,3))
+PY
+gzip -1 -c guest.cpio > guest.cpio.gz
 sha256sum guest.cpio.gz > evidence/initramfs-sha.txt
