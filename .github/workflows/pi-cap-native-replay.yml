@@ -1,0 +1,43 @@
+name: Pi SDIO strict native archive independent replay
+on:
+  push:
+    branches: [rdte/pi-sdio-native-cap-replay-20261221]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: delay
+            artifact: 17481426322
+          - lane: timed-stuck
+            artifact: 17480233669
+          - lane: never-stuck
+            artifact: 17480778643
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir originals
+          git rev-parse HEAD > originals/replay-source.txt
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "originals/$LANE.zip"
+          python3 experiments/arm/ext4-console/replay_native_archive.py "$LANE" "originals/$LANE.zip" experiments/arm/ext4-console/native_archive_pins.json | tee originals/report.json
+          python3 -O experiments/arm/ext4-console/replay_native_archive.py "$LANE" "originals/$LANE.zip" experiments/arm/ext4-console/native_archive_pins.json > originals/optimized.json
+          cmp originals/report.json originals/optimized.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE: ${{ matrix.lane }}
+          ARTIFACT_ID: ${{ matrix.artifact }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cap-native-replay-${{ matrix.lane }}
+          path: originals/
+          retention-days: 30

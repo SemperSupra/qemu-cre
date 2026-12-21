@@ -1,0 +1,43 @@
+{
+  "delay": {
+    "artifact": 17481426322,
+    "size": 23378,
+    "sha256": "6ce2fe20bcfb607de4ceef0c295d9c548a99fb9bd938051cfe47d32ad449e94d",
+    "source": "e2c6e2d1db5907831f9d79ce5eee47cad2c0310b",
+    "cmd52_total": 76,
+    "counts": [
+      1,
+      4
+    ]
+  },
+  "timed-stuck": {
+    "artifact": 17480233669,
+    "size": 24352,
+    "sha256": "415ef167da2ef60c7b94e9582141fb31cc5f9b590dcf086c3e5d03a38d832277",
+    "source": "e2c6e2d1db5907831f9d79ce5eee47cad2c0310b",
+    "cmd52_total": 160,
+    "counts": [
+      1,
+      32,
+      32,
+      17,
+      1
+    ]
+  },
+  "never-stuck": {
+    "artifact": 17480778643,
+    "size": 24606,
+    "sha256": "e2ea71eb073e954d3294e310217d80860abd83ea6d2fb6578cbc50e6779f964b",
+    "source": "ec6fe717780f9ffbb22f1b91a81c0cfccc094923",
+    "cmd52_total": 270,
+    "counts": [
+      1,
+      32,
+      32,
+      32,
+      32,
+      32,
+      32
+    ]
+  }
+}
