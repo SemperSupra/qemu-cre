@@ -1,17 +1,17 @@
-name: Pi 3B independently timed synthetic SDIO return
+name: Pi 3B count-bounded synthetic SDIO candidate
 on:
   push:
-    branches: [rdte/pi-sdio-timed-20261221]
+    branches: [rdte/pi-sdio-pollcap-20261221]
 permissions:
   contents: read
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        lane: [timed-early, timed-mid, timed-stuck]
+        lane: [delay, timed-stuck, never-stuck]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

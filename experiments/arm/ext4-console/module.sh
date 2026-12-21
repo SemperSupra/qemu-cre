@@ -8,12 +8,20 @@ echo 'obj-m := cre_live.o' >mod/Makefile
 cd linux
 git rev-parse HEAD > "$e/linux-source"
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LOCALVERSION=+
+grep -Fx c9052a63bb0e133439573d6eb78cfa98c36f19bf "$e/linux-source"
+python3 "$top/experiments/arm/ext4-console/patch_poll_cap.py"
+git diff -- drivers/mmc/core/sdio_io.c > "$e/kernel-candidate.patch"
+test -s "$e/kernel-candidate.patch"
 make bcm2711_defconfig
-make -j"$(nproc)" modules_prepare >prepare.log 2>&1 || { tail -40 prepare.log; exit 1; }
+scripts/config --set-str LOCALVERSION "-v8-cre-poll" --disable DEBUG_INFO --disable DEBUG_INFO_BTF --enable DEBUG_INFO_NONE
+make olddefconfig
+make -j"$(nproc)" Image >build-pi.log 2>&1 || { tail -80 build-pi.log; exit 1; }
 cat include/config/kernel.release | tee "$e/release"
-grep -Fx 6.18.66-v8+ "$e/release"
-curl -fsSL --retry 2 https://raw.githubusercontent.com/raspberrypi/firmware/d38af811ee125d19492fc0666a29477619b2bc07/extra/Module8.symvers -o Module.symvers
-test "$(git hash-object Module.symvers)" = c05201a3d11b744c43e979f4f0ad8198521bf7e9
+grep -F cre-poll "$e/release"
+if test ! -s Module.symvers; then test -s vmlinux.symvers; cp vmlinux.symvers Module.symvers; fi
+test -s Module.symvers
+cp arch/arm64/boot/Image "$top/work/candidate-kernel"
+sha256sum "$top/work/candidate-kernel" "$e/kernel-candidate.patch" > "$e/kernel-candidate.sha256"
 make M="$top/mod" modules
 cp "$top/mod/cre_live.ko" "$top/work/"
 sha256sum Module.symvers .config ../work/cre_live.ko >"$e/module.sha256"

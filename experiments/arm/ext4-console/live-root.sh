@@ -123,6 +123,7 @@ done
 echo CRE_OBSERVED
 read -r boot < /proc/sys/kernel/random/boot_id
 echo "CRE_BOOT $boot"
+echo "CRE_KERNEL $(uname -r)"
 insmod /cre_live.ko
 read -r bootargs < /proc/cmdline
 case " $bootargs " in

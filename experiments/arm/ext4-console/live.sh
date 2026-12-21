@@ -6,7 +6,7 @@ mkdir -p work/evidence bin/{control,fixed} donor
 e=$PWD/work/evidence
 git rev-parse HEAD > "$e/source.txt"
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends libglib2.0-dev libpixman-1-dev libfdt-dev zlib1g-dev ninja-build meson python3-venv python3-tomli python3-pip device-tree-compiler dpkg-dev gcc-aarch64-linux-gnu bc flex bison libssl-dev libelf-dev
+sudo apt-get install -y --no-install-recommends libglib2.0-dev libpixman-1-dev libfdt-dev zlib1g-dev ninja-build meson python3-venv python3-tomli python3-pip device-tree-compiler dpkg-dev gcc-aarch64-linux-gnu bc flex bison libssl-dev libelf-dev cpio rsync
 bash experiments/arm/ext4-console/module.sh
 cd donor
 git rev-parse HEAD | tee "$e/upstream"
