@@ -4,7 +4,7 @@
      if ((s->rsts & 0xfff) == V_RSTS_POWEROFF) {
          qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
      } else {
-+        fprintf(stderr, "CRE_PM expired watchdog=%u rstc=%u\\n", (unsigned)s->wdog, (unsigned)s->rstc);
++        fprintf(stderr, "CRE_PM expired watchdog=%u rstc=%u\n", (unsigned)s->wdog, (unsigned)s->rstc);
          qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
      }
  }
@@ -12,7 +12,7 @@
  
      timeout_ns = muldiv64(s->wdog, NANOSECONDS_PER_SECOND,
                            WDOG_TICKS_PER_SECOND);
-+    fprintf(stderr, "CRE_PM armed watchdog=%u rstc=%u\\n", (unsigned)s->wdog, (unsigned)s->rstc);
++    fprintf(stderr, "CRE_PM armed watchdog=%u rstc=%u\n", (unsigned)s->wdog, (unsigned)s->rstc);
      timer_mod(s->wdog_timer,
                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + timeout_ns);
  }
@@ -20,7 +20,7 @@
      }
  
      value = value & ~PASSWORD_MASK;
-+    fprintf(stderr, "CRE_PM write offset=%u value=%u\\n", (unsigned)offset, (unsigned)value);
++    fprintf(stderr, "CRE_PM write offset=%u value=%u\n", (unsigned)offset, (unsigned)value);
  
      switch (offset) {
      case R_RSTC:

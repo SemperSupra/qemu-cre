@@ -28,7 +28,12 @@ cp donor/out/qemu-system-aarch64 bin/fixed/
 sha256sum bin/fixed/qemu-system-aarch64 > "$e/trial.sha256"
 echo "$1" > "$e/order"
     cd work
-    base=public.ecr.aws/docker/library/debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    digest=sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    base=docker.io/library/debian@$digest
+    if ! timeout 100 docker pull "$base"; then
+        base=public.ecr.aws/docker/library/debian@$digest
+        timeout 100 docker pull "$base"
+    fi
     echo "$base" > evidence/builder.txt
     timeout 280 docker run --rm --cpus=2 --memory=2g --pids-limit=384 --mount "type=bind,source=$PWD,target=/out" -i "$base" bash -s < "$here/provenance-root.sh"
     timeout 540 python3 -B "$here/provenance.py" "$1"
