@@ -35,7 +35,7 @@ jobs:
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/cre07-reference-runtime"
           mkdir -m 700 -p "$XDG_RUNTIME_DIR"
           mkdir -p evidence
-          Xvfb "$DISPLAY" -screen 0 640x480x24 -nolisten tcp >evidence/xvfb.log 2>&1 &
+          Xvfb "$DISPLAY" -screen 0 640x480x24 -nolisten tcp -noreset >evidence/xvfb.log 2>&1 &
           xp=$!
           app=""
           trap 'if [ -n "$app" ]; then kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; fi; kill "$xp" 2>/dev/null || true; wait "$xp" 2>/dev/null || true' EXIT
@@ -62,6 +62,7 @@ jobs:
             app=$!
           fi
           if [ -n "$app" ]; then
+            sleep 3 # fixed sample warm-up; initial blank frame is not output
             for i in $(seq 1 5); do
               sleep 1
               kill -0 "$app"
