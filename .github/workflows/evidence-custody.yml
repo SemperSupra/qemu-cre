@@ -1,0 +1,36 @@
+name: Synthetic exact source custody
+on:
+  pull_request:
+    paths:
+      - qualification/evidence-custody/**
+      - .github/workflows/evidence-custody.yml
+permissions:
+  contents: read
+jobs:
+  custody:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [package, recover]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned public source and package
+        env:
+          PANEL: ${{ matrix.panel }}
+        run: |
+          set -eu
+          git rev-parse HEAD
+          python3 --version
+          python3 -I -B qualification/evidence-custody/check.py "$PANEL"
+      - name: Retain original synthetic package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-custody-${{ matrix.panel }}
+          path: custody-output/
+          if-no-files-found: error
+          retention-days: 7
