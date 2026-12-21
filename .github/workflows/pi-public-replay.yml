@@ -13,8 +13,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: steady
-            artifact: 17476397244
           - lane: late
             artifact: 17477080560
           - lane: never

@@ -74,7 +74,7 @@ def replay(lane,path):
                 require(len(finals)==1 and int(finals[0])<0 and b"CRE_UNBOUND" in b and not any("late_release" in r or "release" in r for r in rows),"permanent containment")
             result["attempts"]=len(observed)
             blocks=re.split(rb"(?m)(?=^sdhci_access wr32: addr\[0x0008\] <- )",get("stderr"))
-            counts=Counter()
+            counts=Counter(); categories=Counter(); before_counts=Counter()
             for block in blocks:
                 send=list(re.finditer(rb"(?m)^sdhci_send_command CMD(?:05|52) ARG\[",block))
                 if not send: continue
@@ -83,6 +83,14 @@ def replay(lane,path):
                 h=len(re.findall(rb"GPU irq #62 level 1\b",after))
                 l=len(re.findall(rb"GPU irq #62 level 0\b",after))
                 counts[f"{h}/{l}"]+=1
+                cmd=send[0].group().split()[1].decode()
+                outcome="timeout" if b"timeout waiting for command response" in block else "other"
+                categories[f"{cmd}:{outcome}:{h}/{l}"]+=1
+                before=block[:send[0].start()]
+                bh=len(re.findall(rb"GPU irq #62 level 1\b",before))
+                bl=len(re.findall(rb"GPU irq #62 level 0\b",before))
+                before_counts[f"{bh}/{bl}"]+=1
+            print("IRQ_DIAGNOSTIC",json.dumps(dict(lane=lane,pairs=counts,categories=categories,before=before_counts),sort_keys=True),flush=True)
             require(counts and set(counts)=={"1/1"},"IRQ cardinality")
             result["irq_pairs"]=sum(counts.values())
         return result
