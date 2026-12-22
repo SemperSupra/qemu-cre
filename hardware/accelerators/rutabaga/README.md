@@ -46,3 +46,29 @@ Vulkan byte identities. Missing/duplicate required hashes are rejected.
 Different bytes preserve the independent observations but hold strict matched
 comparison. Equal listed bytes still do not establish equal runner hardware,
 load, or dynamic system libraries.
+
+## Functional ARM64 emulated display and matched Android boots
+
+The `cre07-functional.yml` workflow has independent standard Ubuntu jobs.
+The `paired-android.sh` lane freezes the host build and SDK guest/probe bytes
+once, then launches two separately initialized disposable Android guests.
+`paired-boot.sh` captures the existing observer reports and hashes the same
+input files before and after each boot. Any mismatch prevents a strict pair
+claim. Both guest result classes remain independent.
+
+The `scanout.sh` lane builds the same pinned host sources, prepares a generic
+Debian ARM64 kernel/initramfs with ordinary DRM KMS, and boots one plain VirtIO
+GPU and one Rutabaga guest. `scanout.c` creates two dumb framebuffers, paints
+distinct quadrant patterns, requests normal KMS modesetting and retirement.
+`scanout_host.py` obtains QMP screenshots from the disposable guest and
+`scanout_check.py` independently checks every RGB pixel against the specified
+pattern and dimensions. Run the synthetic tests with
+`python3 -B -m unittest -v test_scanout` and repeat in optimized mode.
+From the repository root in an eligible clean runner, create `out/` and run
+the selected shell script. These use public SDK/Debian and pinned upstream
+host build sources, no private artifacts, no deployed device. Fixture outputs
+are retained even when a guest fails, with acquisition and functional
+outcomes distinct. A scanout PASS requires both frames exact, framebuffer
+retirement and clean guest exit. No physical display, target hardware,
+Horizon-specific compatibility, or Android compositor claim follows from
+generic KMS success. No release or license acceptance change.
