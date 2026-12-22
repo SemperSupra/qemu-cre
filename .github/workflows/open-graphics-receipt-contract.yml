@@ -1,0 +1,42 @@
+name: Ordinary graphics receipt consistency
+on:
+  pull_request:
+    paths:
+      - 'qa/graphics-receipts/**'
+      - '.github/workflows/open-graphics-receipt-contract.yml'
+permissions:
+  contents: read
+jobs:
+  receipt:
+    name: Receipt contract (${{ matrix.mode }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            mode: normal
+          - runner: ubuntu-24.04
+            mode: optimized
+    steps:
+      - uses: actions/checkout@v4
+      - name: Evaluate fixed synthetic records only
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sha256sum qa/graphics-receipts/*.py > evidence/source.sha256
+          python3 --version > evidence/python.txt
+          if [ "$MODE" = normal ]; then
+            python3 qa/graphics-receipts/test_graphics_receipt_check.py > evidence/results.json
+          else
+            python3 -O qa/graphics-receipts/test_graphics_receipt_check.py > evidence/results.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-receipt-${{ matrix.mode }}
+          path: evidence/
+          if-no-files-found: error
