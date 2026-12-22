@@ -24,11 +24,11 @@ sha256sum "$q" "$ANDROID_HOME/system-images/android-34/default/arm64-v8a/system.
 timeout 12 "$q" -version || true
 grep Virtio "$ANDROID_HOME/system-images/android-34/default/arm64-v8a/advancedFeatures.ini" >out/devices
 grep -Ei 'goldfish|virtio-gpu' out/devices|head -16 || head -8 out/devices
-"$q" -feature -VirtioSndCard -verbose -show-kernel -accel off -avd test34 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 >/tmp/emulator.log 2>&1 &
+"$q" -feature -Vulkan -verbose -show-kernel -accel off -avd test34 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 -qemu -machine "$machine" -cpu cortex-a57 >/tmp/emulator.log 2>&1 &
 emu=$!
-trap 'grep -Ei "PCI bus|virtio-snd|FATAL|kernel panic|goldfish_address|[[:space:]]ERROR|Boot completed|surfaceflinger|hwcomposer|machine type" /tmp/emulator.log |cut -c1-220|tail -50; kill "$emu" || true' EXIT
-for i in {1..5};do sleep 2;kill -0 $emu || { tail -25 /tmp/emulator.log;exit 1; };done
-for i in {1..100};do kill -0 "$emu" || { tail -20 /tmp/emulator.log;exit 1; };if timeout 3 adb wait-for-device;then break;fi;sleep 1;done
+trap 'grep -Ei "PCI bus|virtio-snd|FATAL|kernel panic|goldfish_address|[[:space:]]ERROR|Boot completed|surfaceflinger|hwcomposer|machine type|machine |qemu-system-aarch64-headless:|Kernel command line|Linux version|unrecognized|invalid|unsupported|ranchu | virt |^virt |^ranchu" /tmp/emulator.log |cut -c1-220|tail -50; kill "$emu" || true' EXIT
+for i in {1..5};do sleep 2;kill -0 $emu || { grep -Ei "machine|^virt |^ranchu|qemu-system-aarch64-headless:|ERROR" /tmp/emulator.log|cut -c1-160|tail -20;exit 1; };done
+for i in {1..100};do kill -0 "$emu" || { grep -Ei "machine|^virt |^ranchu|qemu-system-aarch64-headless:|ERROR" /tmp/emulator.log|cut -c1-160|tail -20;exit 1; };if timeout 3 adb wait-for-device;then break;fi;sleep 1;done
 timeout 6 adb wait-for-device
 for i in {1..200};do if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]];then break;fi;sleep 2;done
 adb shell getprop ro.build.fingerprint
