@@ -124,6 +124,7 @@ echo CRE_OBSERVED
 read -r boot < /proc/sys/kernel/random/boot_id
 echo "CRE_BOOT $boot"
 echo "CRE_KERNEL $(uname -r)"
+printf "CRE_ROOT_BEFORE %s %s\n" "$(findmnt -n -o SOURCE,FSTYPE /)" "$(sha256sum /usr/lib/os-release | cut -d' ' -f1)"
 insmod /cre_live.ko
 read -r bootargs < /proc/cmdline
 case " $bootargs " in
@@ -136,6 +137,7 @@ case " $bootargs " in
     insmod /cre_live.ko
     ;;
 esac
+printf "CRE_ROOT_AFTER %s %s\n" "$(findmnt -n -o SOURCE,FSTYPE /)" "$(sha256sum /usr/lib/os-release | cut -d' ' -f1)"
 read -r after < /proc/sys/kernel/random/boot_id
 echo "$after" > /var/lib/cre-live
 sync
