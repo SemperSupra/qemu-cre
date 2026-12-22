@@ -4,8 +4,8 @@ test -c /dev/kvm
 sudo chown "$USER" /dev/kvm
 sudo apt-get update -qq
 sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxi6 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libgl1 libasound2t64 >/tmp/deps
-pkg='system-images;android-34;google_apis;arm64-v8a'
-sdkmanager "platform-tools" "emulator" "$pkg" >/tmp/install || { tail -c 800 /tmp/install;exit 1; }
+pkg='system-images;android-34;default;arm64-v8a'
+sdkmanager "platform-tools" "emulator" "$pkg" >/tmp/install || { tail -c 300 /tmp/install;exit 1; }
 emulator -version || true
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
