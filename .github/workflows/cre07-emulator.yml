@@ -2,10 +2,12 @@ name: CRE-07 Android EGL provider
 on:
   push:
     branches: [rdte/cre07-rutabaga-context-1222]
+    paths: ['hardware/accelerators/rutabaga/recompose.sh','hardware/accelerators/rutabaga/render.c','hardware/accelerators/rutabaga/pixels.c']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  backend:
+  recompose:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -15,10 +17,10 @@ jobs:
       - run: |
           set -o pipefail
           mkdir out
-          ( bash hardware/accelerators/rutabaga/backend.sh ) 2>&1 | tee out/log
+          ( abi=arm64-v8a arch=aarch64 bash hardware/accelerators/rutabaga/recompose.sh ) 2>&1 | tee out/log
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: backend
+          name: recompose
           path: out/
           retention-days: 7
