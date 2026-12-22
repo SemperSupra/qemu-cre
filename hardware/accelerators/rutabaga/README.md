@@ -72,3 +72,29 @@ outcomes distinct. A scanout PASS requires both frames exact, framebuffer
 retirement and clean guest exit. No physical display, target hardware,
 Horizon-specific compatibility, or Android compositor claim follows from
 generic KMS success. No release or license acceptance change.
+
+## Repeated virtual display and standard buffer interoperability
+
+`cre07-display.yml` runs two separate public Ubuntu jobs (same pinned host
+build within each). Set `profile=lifecycle` or `profile=exchange`, create
+`out/` and run `display.sh` from the repository root in an eligible clean
+runner. The generic ARM64 Debian fixture uses ordinary DRM KMS and does not
+contain proprietary inputs.
+
+- Lifecycle: two distinct full-color framebuffer patterns, disable and retire,
+  then a fresh framebuffer pair and display re-enable. Full-frame oracle for
+  all four images, ordered epoch markers and normal guest exit required.
+- Exchange: two independent producer processes create a synthetic dumb buffer,
+  export an ordinary PRIME DMA-BUF, transfer its descriptor through a local
+  socket and retire their own mappings and handles. The consumer waits for
+  actual producer exit, imports, closes the received descriptor, displays and
+  retires the imported framebuffer. Two exact frames and ordered producer/
+  consumer receipts are required. No Android AHB, physical GPU, target
+  firmware or framework compatibility inference.
+
+`display_check.py` checks whole PPM byte content and ordered guest events.
+Run `python3 -B -m unittest -v test_display` and repeat with `-BO`.
+Preserve original provider archives, guest serial, host QMP and resource
+trace, including partial/negative results. Numeric resource IDs can be reused
+only after a prior lifetime is retired; no global leak-free claim. This is a
+candidate under the same module provenance/license and review boundaries.
