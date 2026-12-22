@@ -4,13 +4,8 @@ mkdir -p work/evidence
 e=$PWD/work/evidence
 git rev-parse HEAD > "$e/source.txt"
 sudo apt-get update -qq
-packages=(gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc flex bison libssl-dev libelf-dev cpio rsync make)
-pins=()
-for pkg in "${packages[@]}"; do
-  version=$(apt-cache policy "$pkg" | awk '/Candidate:/ {print $2; exit}')
-  test -n "$version" && test "$version" != "(none)"
-  pins+=("$pkg=$version")
-done
+mapfile -t pins < "$PWD/reference/apt-pins.txt"
+test "${#pins[@]}" -eq 10
 printf '%s\n' "${pins[@]}" > "$e/apt-pins.txt"
 sudo apt-get install -y --no-install-recommends "${pins[@]}"
 dpkg-query -W -f='${Package}\t${Version}\n' | sort > "$e/dpkg.tsv"

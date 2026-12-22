@@ -18,4 +18,14 @@ replace("\tpr_debug(\"SDIO: Enabling", "\tcre_fixture = func->vendor == 0xfffe &
 replace("\twhile (1) {\n", "\twhile (1) {\n\t\tif (cre_fixture) {\n\t\t\tif (cre_polls == 32) {\n\t\t\t\tcre_exhausted = true;\n\t\t\t\tret = -ETIME;\n\t\t\t\tgoto err;\n\t\t\t}\n\t\t\tcre_polls++;\n\t\t}\n")
 replace("\treturn 0;\n\nerr:", "\tif (cre_fixture)\n\t\tpr_notice(\"CRE_POLL count=%u exhausted=%u rc=0\\n\", cre_polls, (unsigned int)cre_exhausted);\n\treturn 0;\n\nerr:")
 replace("\treturn ret;", "\tif (cre_fixture)\n\t\tpr_notice(\"CRE_POLL count=%u exhausted=%u rc=%d\\n\", cre_polls, (unsigned int)cre_exhausted, ret);\n\treturn ret;")
-p.write_text(s[:begin]+f+s[end:])
+# Synthetic-only pacing. Never extend the read budget; observe elapsed enable time.
+replace("\tunsigned int cre_polls = 0;", "\tunsigned int cre_polls = 0;\n\tu64 cre_start_ns = 0;")
+replace("\ttimeout = jiffies + msecs_to_jiffies(func->enable_timeout);", "\ttimeout = jiffies + msecs_to_jiffies(func->enable_timeout);\n\tif (cre_fixture)\n\t\tcre_start_ns = ktime_get_ns();")
+replace("\t\t\tcre_polls++;", "\t\t\tif (cre_polls && time_after(jiffies, timeout)) {\n\t\t\t\tret = -ETIME;\n\t\t\t\tgoto err;\n\t\t\t}\n\t\t\tcre_polls++;")
+replace("\t\tif (time_after(jiffies, timeout))\n\t\t\tgoto err;", "\t\tif (time_after(jiffies, timeout))\n\t\t\tgoto err;\n\t\tif (cre_fixture && cre_polls < 32)\n\t\t\tusleep_range(1000, 1500);")
+replace("\treturn 0;\n\nerr:", "\tif (cre_fixture && cre_start_ns)\n\t\tpr_notice(\"CRE_PACE elapsed_ns=%llu\\n\", (unsigned long long)(ktime_get_ns() - cre_start_ns));\n\treturn 0;\n\nerr:")
+replace("\treturn ret;", "\tif (cre_fixture && cre_start_ns)\n\t\tpr_notice(\"CRE_PACE elapsed_ns=%llu\\n\", (unsigned long long)(ktime_get_ns() - cre_start_ns));\n\treturn ret;")
+s=s[:begin]+f+s[end:]
+old="#include <linux/kernel.h>\n"
+if s.count(old)!=1: raise ValueError("header pin")
+p.write_text(s.replace(old, old+"#include <linux/delay.h>\n#include <linux/ktime.h>\n"))
