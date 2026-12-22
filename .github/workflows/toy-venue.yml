@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: CC0-1.0
+name: Controlled toy fixture venue
+on:
+  pull_request:
+    paths:
+      - qualification/toy-venue/**
+      - .github/workflows/toy-venue.yml
+permissions:
+  contents: read
+jobs:
+  fixed-fixtures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        cell: [output, receipts]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout proposed public fixture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reproduce fixed ordinary fixture
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -eu
+          case "$CELL" in
+            output|receipts) ;;
+            *) exit 1 ;;
+          esac
+          file="qualification/toy-venue/cell_$CELL.py"
+          python3 --version
+          uname -sm
+          sha256sum "$file"
+          python3 "$file" > normal.json
+          python3 -O "$file" > optimized.json
+          cmp normal.json optimized.json
+          cat normal.json
+          sha256sum normal.json optimized.json
