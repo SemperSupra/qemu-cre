@@ -37,3 +37,12 @@ existing license review and provenance boundary. The analyzer never changes
 guest or host state. The live harness changes only its own disposable fixture
 and stops its own observer. Maintainer acceptance and consumer pin remain
 separate. No assertion about proprietary target builds.
+
+Before calling two independently hosted boots a matched pair, run
+`python3 -BO pair_diagnose.py first.zip FIRST_SHA256 second.zip SECOND_SHA256`
+from this directory. The checker verifies each outer archive against its
+provider digest and compares listed guest image, probe, QEMU, backend and
+Vulkan byte identities. Missing/duplicate required hashes are rejected.
+Different bytes preserve the independent observations but hold strict matched
+comparison. Equal listed bytes still do not establish equal runner hardware,
+load, or dynamic system libraries.
