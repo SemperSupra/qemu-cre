@@ -1,0 +1,52 @@
+name: Public Java prerequisite inventory
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/public-java-prerequisite-inventory.yml'
+permissions: {}
+jobs:
+  java-inventory:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-26.04]
+    steps:
+      - name: Observe existing Java runtimes (no installation)
+        shell: bash
+        env:
+          REQUESTED_RUNNER: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          mkdir -p receipt
+          {
+            printf 'runner=%s\nrunner_os=%s\nrun_id=%s\nevent_commit=%s\n' "$REQUESTED_RUNNER" "$RUNNER_OS" "$GITHUB_RUN_ID" "$GITHUB_SHA"
+            printf 'scope=existing_java_versions_only\n'
+          } > receipt/result.txt
+          rc=0
+          java -version > receipt/default-java.txt 2>&1 || rc=$?
+          printf 'default_exit=%s\n' "$rc" >> receipt/result.txt
+          if [ -n "${JAVA_HOME_25_X64:-}" ] && [ -x "$JAVA_HOME_25_X64/bin/java" ]; then
+            rc=0
+            "$JAVA_HOME_25_X64/bin/java" -version > receipt/java25.txt 2>&1 || rc=$?
+            printf 'java25_present=1\njava25_exit=%s\n' "$rc" >> receipt/result.txt
+            if [ "$rc" -eq 0 ] && grep -Eq 'version "25([.]|")' receipt/java25.txt; then
+              printf 'result=JAVA25_OBSERVED\n' >> receipt/result.txt
+            else
+              printf 'result=JAVA25_UNCONFIRMED\n' >> receipt/result.txt
+              exit 1
+            fi
+          else
+            printf 'java25_present=0\nresult=JAVA25_NOT_OBSERVED\n' >> receipt/result.txt
+            printf 'Not observed at provider-documented environment variable.\n' > receipt/java25.txt
+            exit 1
+          fi
+      - name: Preserve version observations only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: java-inventory-${{ matrix.runner }}
+          path: receipt/
+          if-no-files-found: error
+          retention-days: 7
