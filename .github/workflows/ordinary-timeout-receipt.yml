@@ -1,0 +1,31 @@
+name: Ordinary timeout receipt boundaries
+on:
+  pull_request:
+    paths:
+      - 'qa/ordinary-process-receipts/**'
+      - '.github/workflows/ordinary-timeout-receipt.yml'
+permissions:
+  contents: read
+jobs:
+  receipt:
+    name: Timeout receipt (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Observe fixed local synthetic process receipts
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sha256sum qa/ordinary-process-receipts/observe.py > evidence/source.sha256
+          python3 qa/ordinary-process-receipts/observe.py > evidence/results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-timeout-${{ matrix.runner }}
+          path: evidence/
+          if-no-files-found: error
