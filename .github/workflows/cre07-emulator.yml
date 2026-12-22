@@ -2,13 +2,17 @@ name: CRE-07 Android EGL provider
 on:
   push:
     branches: [rdte/cre07-rutabaga-context-1222]
-    paths: ['hardware/accelerators/rutabaga/backend.sh','hardware/accelerators/rutabaga/recompose.sh','hardware/accelerators/rutabaga/render.c','hardware/accelerators/rutabaga/pixels.c']
+    paths: ['hardware/accelerators/rutabaga/recompose.sh','hardware/accelerators/rutabaga/render.c','hardware/accelerators/rutabaga/pixels.c']
   workflow_dispatch:
+    inputs:
+      backend:
+        description: Include experimental full-system ARM64 SDK jobs
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   recompose:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -26,6 +30,7 @@ jobs:
           path: out/
           retention-days: 7
   backend:
+    if: github.event_name == 'workflow_dispatch' && inputs.backend
     strategy:
       fail-fast: false
       matrix:
