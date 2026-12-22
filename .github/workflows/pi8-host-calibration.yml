@@ -1,0 +1,30 @@
+name: PI-8-HC host-only matched calibration
+on:
+  push:
+    branches: [rdte/pi8-host-calibration-20261222]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        lane: [cpu, file]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source.txt
+          timeout 90 python3 experiments/arm/ext4-console/host_calibration.py ${{ matrix.lane }} > evidence/report.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pi8-hc-${{ matrix.lane }}
+          path: evidence/
+          retention-days: 30
