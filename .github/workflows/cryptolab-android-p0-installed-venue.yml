@@ -1,0 +1,76 @@
+name: Stock Android SDK installed venue check
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cryptolab-android-p0-installed-venue.yml'
+permissions:
+  contents: read
+jobs:
+  venue:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - name: Check stock emulator venue and boot only if normally eligible
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/venue-receipt"
+          mkdir -p "$receipt"
+          printf '%s\n' "label=${{ matrix.os }}" "arch=$RUNNER_ARCH" "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > "$receipt/scope.txt"
+          cat /etc/os-release > "$receipt/os-release.txt"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          if ! command -v sdkmanager >/dev/null; then
+            echo 'BLOCKED: stock SDK package manager absent' | tee "$receipt/status.txt"; exit 1
+          fi
+          sdkmanager --install 'emulator'
+          if ! command -v emulator >/dev/null; then
+            echo 'BLOCKED: installed stock emulator not on SDK path' | tee "$receipt/status.txt"; exit 1
+          fi
+          cat "$ANDROID_HOME/emulator/source.properties" > "$receipt/emulator-package.txt"
+          emulator -version > "$receipt/emulator-version.txt" 2>&1
+          set +e
+          emulator -accel-check > "$receipt/accel-check.txt" 2>&1
+          check=$?
+          set -e
+          cat "$receipt/accel-check.txt"
+          printf 'accel_check_exit=%s\n' "$check" >> "$receipt/scope.txt"
+          if [ "$check" -ne 0 ] || ! test -c /dev/kvm || ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            echo 'BLOCKED: stock emulator acceleration not normally accessible' | tee "$receipt/status.txt"; exit 1
+          fi
+          echo 'ELIGIBLE: acceleration diagnostic and access checks passed; boot not yet verified' > "$receipt/status.txt"
+          sdkmanager --install 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          cat "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/source.properties" > "$receipt/system-image.txt"
+          printf 'no\n' | avdmanager create avd --name cre_public_venue --package 'system-images;android-35;google_apis;x86_64' --force
+          emulator -avd cre_public_venue -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/venue-emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+          timeout 180 adb -s emulator-5554 wait-for-device
+          ready=0
+          for i in $(seq 1 36); do
+            if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then ready=1; break; fi
+            sleep 5
+          done
+          if [ "$ready" != 1 ]; then echo 'BLOCKED: boot not observed within budget' | tee "$receipt/status.txt"; exit 1; fi
+          for prop in ro.build.version.sdk ro.build.version.release ro.product.cpu.abi ro.build.fingerprint; do
+            printf '%s=' "$prop" >> "$receipt/guest.txt"
+            adb -s emulator-5554 shell getprop "$prop" >> "$receipt/guest.txt"
+          done
+          test "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          echo 'PASS: stock API 35 boot observed; no authentication or cryptographic tests run' | tee "$receipt/status.txt"
+      - name: Hash receipt
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/venue-receipt"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: installed-stock-venue-${{ matrix.os }}
+          path: ${{ runner.temp }}/venue-receipt/
+          retention-days: 7
+          if-no-files-found: error
