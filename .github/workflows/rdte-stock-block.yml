@@ -1,0 +1,43 @@
+name: Stock block device functional fixture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/rdte-stock-block.yml'
+      - 'rdte/stock-block/**'
+permissions:
+  contents: read
+jobs:
+  stock-block:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        controller: [ide, virtio-blk]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install stock emulator and assembler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 binutils
+      - name: Build original fixture and test two cold boots
+        working-directory: rdte/stock-block
+        env:
+          CONTROLLER: ${{ matrix.controller }}
+        run: |
+          mkdir -p evidence
+          dpkg-query -W qemu-system-x86 seabios binutils > evidence/packages.txt
+          as --32 boot.S -o boot.o
+          ld -m elf_i386 -Ttext 0x7c00 --oformat binary -e _start boot.o -o boot.bin
+          python3 run.py "$CONTROLLER"
+          cat evidence/report.json
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stock-block-${{ matrix.controller }}
+          path: rdte/stock-block/evidence/
+          retention-days: 7
+          if-no-files-found: warn
