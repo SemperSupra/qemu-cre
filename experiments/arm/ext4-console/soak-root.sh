@@ -148,11 +148,37 @@ case " $bootargs " in
   *" cresoak=idle "*) /bin/sh /usr/lib/cre-soak idle ;;
   *" cresoak=cpu "*) /bin/sh /usr/lib/cre-soak cpu ;;
   *" cresoak=fileio "*) /bin/sh /usr/lib/cre-soak fileio ;;
+  *" cresoak=cpu1 "*) /bin/sh /usr/lib/cre-soak cpu1 ;;
+  *" cresoak=filebuf "*) /bin/sh /usr/lib/cre-soak filebuf ;;
 esac
 echo CRE_FINISHED
 OBSERVER
 cat > usr/lib/cre-soak <<'SOAK'
 set -eu
+# No assumed essential utilities in the package-extracted root.
+read_mem() {
+  while read -r key value unit rest; do
+    if test "$key" = MemAvailable:; then
+      case "$value" in ""|*[!0-9]*) return 1;; esac
+      test "$unit" = kB && test "$value" -gt 0 || return 1
+      printf '%s\n' "$value"
+      return 0
+    fi
+  done < "$1"
+  return 1
+}
+read_disk() {
+  while read -r major minor dev rest; do
+    if test "$dev" = mmcblk0; then
+      set -- $rest
+      test "$#" -ge 11 || return 1
+      for field do case "$field" in ""|*[!0-9]*) return 1;; esac; done
+      printf '%s %s %s %s\n' "$major" "$minor" "$dev" "$rest"
+      return 0
+    fi
+  done < "$1"
+  return 1
+}
 mode="$1"
 d=/run/cre-soak
 mkdir "$d"
@@ -170,10 +196,14 @@ worker() {
   w="$1"
   n=0
   while test ! -f "$d/stop" && test "$n" -lt 10000; do
-    if test "$mode" = cpu; then
+    if test "$mode" = cpu || test "$mode" = cpu1; then
       got=$(timeout 30 sh -c 'head -c 4194304 /dev/zero | sha256sum') || return 1
     else
-      timeout 30 dd if=/dev/zero of="$file" bs=1M count=4 conv=fdatasync status=none || return 1
+      if test "$mode" = fileio; then
+        timeout 30 dd if=/dev/zero of="$file" bs=1M count=4 conv=fdatasync status=none || return 1
+      else
+        timeout 30 dd if=/dev/zero of="$file" bs=1M count=4 status=none || return 1
+      fi
       got=$(timeout 30 sha256sum "$file") || return 1
     fi
     test "${got%% *}" = "$want" || return 1
@@ -185,7 +215,7 @@ worker() {
 case "$mode" in
   idle) workers=0 ;;
   cpu) workers=2 ;;
-  fileio) workers=1 ;;
+  cpu1|fileio|filebuf) workers=1 ;;
   *) exit 2 ;;
 esac
 w=1
@@ -207,14 +237,17 @@ while test "$i" -le 12; do
     if test -f "$d/c$w"; then read -r c < "$d/c$w"; ops=$((ops+c)); fi
     w=$((w+1))
   done
-  mem=$(grep '^MemAvailable:' /proc/meminfo | tr -s ' ' | cut -d' ' -f2)
+  mem=$(read_mem /proc/meminfo) || { echo CRE_SOAK_MEM_INVALID; exit 1; }
   printf 'CRE_SOAK_SAMPLE i=%s uptime=%s ops=%s bound=1 mem_kib=%s\n' "$i" "$up" "$ops" "$mem"
   read -r cpu < /proc/stat
   echo "CRE_SOAK_CPU i=$i $cpu"
-  grep ' mmcblk0 ' /proc/diskstats | while read -r line; do echo "CRE_SOAK_DISK i=$i $line"; done
+  disk=$(read_disk /proc/diskstats) || { echo CRE_SOAK_DISK_INVALID; exit 1; }
+  echo "CRE_SOAK_DISK i=$i $disk"
   for x in cpu memory io; do
     if test -r "/proc/pressure/$x"; then
       while read -r line; do echo "CRE_SOAK_PSI i=$i $x $line"; done < "/proc/pressure/$x"
+    else
+      echo "CRE_SOAK_PSI_UNAVAILABLE i=$i $x"
     fi
   done
   i=$((i+1))
@@ -224,6 +257,7 @@ touch "$d/stop"
 for p in $pids; do wait "$p"; done
 pids=""
 test ! -f "$d/failed"
+if test "$mode" = filebuf; then timeout 30 sync "$file"; fi
 read -r after < /proc/sys/kernel/random/boot_id
 test "$boot" = "$after"
 echo "CRE_SOAK_END mode=$mode boot=$after"
