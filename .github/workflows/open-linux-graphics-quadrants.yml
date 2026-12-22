@@ -1,0 +1,60 @@
+name: Ordinary open Linux four-quadrant graphics
+on:
+  pull_request:
+    paths:
+      - 'qualification/open-linux-graphics-quadrants/**'
+      - '.github/workflows/open-linux-graphics-quadrants.yml'
+permissions:
+  contents: read
+jobs:
+  graphics:
+    name: Guest quadrant graphics (${{ matrix.cell }})
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: ['2d', virgl]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Install ordinary public distribution dependencies
+        run: |
+          mkdir -p evidence
+          apt-get update > evidence/apt-update.txt 2>&1
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-image-amd64 qemu-system-x86 qemu-system-gui libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers libegl-dev libgles-dev libgbm-dev libvulkan-dev gcc libc6-dev busybox-static kmod cpio gzip python3 xvfb xauth > evidence/apt-install.txt 2>&1
+          qemu-system-x86_64 --version > evidence/qemu-version.txt
+          dpkg-query -W > evidence/package-inventory.txt
+      - name: Build original fixture and disposable stock Linux guest
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          sha256sum qualification/open-linux-graphics-quadrants/display.c qualification/open-linux-graphics-quadrants/run.py qualification/open-linux-graphics/prepare.sh > evidence/source-sha256.txt
+          cp qualification/open-linux-graphics-quadrants/display.c qualification/open-linux-graphics/display.c
+          bash qualification/open-linux-graphics/prepare.sh "$CELL" > evidence/prepare.txt 2>&1
+      - name: Ordinary graphics run and output oracle
+        env:
+          CELL: ${{ matrix.cell }}
+        run: python3 qualification/open-linux-graphics-quadrants/run.py "$CELL"
+      - name: Preserve diagnostic if preparation could not run
+        if: always()
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          mkdir -p evidence
+          if [ ! -s evidence/result.json ]; then
+            python3 -c 'import json,os; print(json.dumps({"cell":os.environ["CELL"],"result":"FAIL","reason":"setup_or_preparation_no_runtime_receipt","hardware_qualified":False}))' > evidence/result.json
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: open-linux-graphics-quadrants-${{ matrix.cell }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
