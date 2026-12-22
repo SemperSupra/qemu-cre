@@ -22,13 +22,14 @@ export LD_LIBRARY_PATH="$base/lib64:$base/lib64/qt/lib:$base/lib64/gles_swiftsha
 q="$base/qemu/linux-x86_64/qemu-system-aarch64-headless"
 sha256sum "$q" "$ANDROID_HOME/system-images/android-34/default/arm64-v8a/system.img"
 timeout 12 "$q" -version || true
-timeout 15 "$q" -qemu -device help >out/devices 2>&1 || true
+grep Virtio "$ANDROID_HOME/system-images/android-34/default/arm64-v8a/advancedFeatures.ini" >out/devices
 grep -Ei 'goldfish|virtio-gpu' out/devices|head -16 || head -8 out/devices
-"$q" -accel off -avd test34 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 >/tmp/emulator.log 2>&1 &
+"$q" -feature -VirtioSndCard -verbose -show-kernel -accel off -avd test34 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 >/tmp/emulator.log 2>&1 &
 emu=$!
-trap 'kill "$emu" || true' EXIT
+trap 'grep -Ei "PCI bus|virtio-snd|FATAL|kernel panic|goldfish_address|[[:space:]]ERROR|Boot completed|surfaceflinger|hwcomposer|machine type" /tmp/emulator.log |cut -c1-220|tail -50; kill "$emu" || true' EXIT
 for i in {1..5};do sleep 2;kill -0 $emu || { tail -25 /tmp/emulator.log;exit 1; };done
-timeout 420 adb wait-for-device || { tail -25 /tmp/emulator.log;exit 1; }
+for i in {1..100};do kill -0 "$emu" || { tail -20 /tmp/emulator.log;exit 1; };if timeout 3 adb wait-for-device;then break;fi;sleep 1;done
+timeout 6 adb wait-for-device
 for i in {1..200};do if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]];then break;fi;sleep 2;done
 adb shell getprop ro.build.fingerprint
 test "$(adb shell uname -m | tr -d '\r')" = aarch64
