@@ -12,8 +12,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
+        os: [ubuntu-24.04, windows-2025, macos-26]
         cell: [output, receipts]
+        include:
+          - os: ubuntu-24.04
+            python: python3
+          - os: windows-2025
+            python: python
+          - os: macos-26
+            python: python3
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
@@ -22,20 +29,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Reproduce fixed ordinary fixture
-        env:
-          CELL: ${{ matrix.cell }}
         run: |
-          set -eu
-          case "$CELL" in
-            output|receipts) ;;
-            *) exit 1 ;;
-          esac
-          file="qualification/toy-venue/cell_$CELL.py"
-          python3 --version
-          uname -sm
-          sha256sum "$file"
-          python3 "$file" > normal.json
-          python3 -O "$file" > optimized.json
-          cmp normal.json optimized.json
-          cat normal.json
-          sha256sum normal.json optimized.json
+          ${{ matrix.python }} --version
+          ${{ matrix.python }} qualification/toy-venue/verify_portability.py ${{ matrix.cell }}
