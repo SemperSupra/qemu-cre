@@ -1,0 +1,89 @@
+name: Public ordinary OpenGL regression reference
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/open-gl-piglit-reference.yml'
+permissions:
+  contents: read
+jobs:
+  piglit:
+    name: OpenGL positive regression (${{ matrix.rep }})
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [A, B]
+    defaults:
+      run:
+        shell: bash
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      REP: ${{ matrix.rep }}
+    steps:
+      - name: Install ordinary public reference dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          apt-get update > evidence/apt-update.txt 2>&1
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends piglit mesa-utils libgl1-mesa-dri xauth xvfb python3 > evidence/apt-install.txt 2>&1
+          dpkg-query -W > evidence/package-inventory.txt
+          cp /usr/share/doc/piglit/copyright evidence/piglit-copyright.txt
+          uname -a > evidence/kernel.txt
+          cat /proc/cpuinfo > evidence/cpu.txt
+      - name: Execute fixed ordinary positive cases
+        run: |
+          set -euo pipefail
+          xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' glxinfo -B > evidence/backend.txt 2>&1
+          grep -i 'OpenGL renderer string: .*llvmpipe' evidence/backend.txt
+          root=/usr/lib/x86_64-linux-gnu/piglit/bin
+          cases=(gl-1.0-textured-triangle gl-1.0-scissor-clear gl-1.0-readpixsanity gl-3.0-required-sized-texture-formats)
+          printf '%s\n' "${cases[@]}" > evidence/cases.txt
+          for name in "${cases[@]}"; do
+            binary="$root/$name"
+            if [ ! -x "$binary" ]; then
+              printf 'MISSING %s\n' "$name" > "evidence/$name.txt"
+              printf '127\n' > "evidence/$name.exit"
+              continue
+            fi
+            sha256sum "$binary" >> evidence/binaries.sha256
+            if timeout 40s xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' "$binary" -auto > "evidence/$name.txt" 2>&1; then
+              printf '0\n' > "evidence/$name.exit"
+            else
+              printf '%s\n' "$?" > "evidence/$name.exit"
+            fi
+          done
+          python3 - <<'PY'
+          import json,os,pathlib,re,sys
+          p=pathlib.Path("evidence")
+          rows=[]
+          for name in (p/"cases.txt").read_text().splitlines():
+              raw=(p/(name+".txt")).read_text(errors="replace")
+              rc=int((p/(name+".exit")).read_text())
+              matches=re.findall(r"PIGLIT:\s*\{[^}]*['\"]result['\"]\s*:\s*['\"]([^'\"]+)['\"]",raw,re.I)
+              status="UNKNOWN" if len(matches)!=1 else matches[0].upper()
+              if rc==124: status="TIMEOUT"
+              elif rc==127: status="MISSING"
+              elif rc!=0 and status=="PASS": status="INCONSISTENT"
+              rows.append({"test":name,"exit":rc,"status":status})
+          good=all(r["status"]=="PASS" and r["exit"]==0 for r in rows) and len(rows)==4
+          result={"result":"PASS" if good else "FAIL","scope":"ordinary selected host CPU OpenGL regression cases; not guest/hardware/formal conformance","hardware_qualified":False,"rep":os.environ["REP"],"cases":rows}
+          (p/"result.json").write_text(json.dumps(result,indent=2)+"\n")
+          sys.exit(0 if good else 1)
+          PY
+      - name: Preserve setup diagnostics
+        if: always()
+        run: |
+          mkdir -p evidence
+          if [ ! -s evidence/result.json ]; then
+            printf '{"result":"FAIL","hardware_qualified":false,"reason":"setup_or_reference_missing"}\n' > evidence/result.json
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: open-piglit-reference-${{ matrix.rep }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
