@@ -38,7 +38,7 @@ jobs:
           mkdir out
           bash hardware/accelerators/rutabaga/mode_cycle.sh 2>&1 | tee out/log
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mode-cycle-${{ matrix.profile }}
           path: out/
