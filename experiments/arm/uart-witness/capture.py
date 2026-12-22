@@ -26,7 +26,7 @@ def capture(board, dest):
     run_capture(cmd, dest, observe)
 
 
-def run_capture(cmd, dest, observe, *, cpu_inventory=False):
+def run_capture(cmd, dest, observe, *, cpu_inventory=False, observe_pid=False):
     """Run a local fixed fixture and sample both sides of the running window."""
     dest.mkdir()
     (dest / "argv.json").write_text(json.dumps(cmd) + "\n")
@@ -78,7 +78,10 @@ def run_capture(cmd, dest, observe, *, cpu_inventory=False):
                 send("query-cpus-fast", 6)
             record("before_bytes", size())
             send("cont", 3)
-            observe(record, size)
+            if observe_pid:
+                observe(record, size, proc.pid)
+            else:
+                observe(record, size)
             send("query-status", 4)
             send("quit", 5)
             record("exit", proc.wait(timeout=5))
