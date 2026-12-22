@@ -1,0 +1,52 @@
+name: PI-8B random-write and mixed CPU/file 900s endurance
+on:
+  push:
+    branches: [rdte/pi8b-rm-900-20261222]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        profile: [random, mixed]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/qemu
+          ref: 9751c62358073580cbf330a4df22077a7c6a407c
+          path: donor
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/keycodemapdb
+          ref: f5772a62ec52591ff6870b7e8ef32482371f22c6
+          path: donor/subprojects/keycodemapdb
+          persist-credentials: false
+      - name: Fetch exact original public synthetic artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 50909161013 --name pi1-candidate-bundle --dir reference --repo SemperSupra/qemu-cre
+          python3 experiments/arm/ext4-console/verify_bundle.py verify reference 92f86737423b96aa2819297f7f4a0c8c33d8c4bd620b62e1bda80e9d261095cb
+      - name: Fetch public ARMHF package closure receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 50957359156 --name pi8b-preflight-fio --dir package-reference --repo SemperSupra/qemu-cre
+      - run: bash experiments/arm/ext4-console/pi8b-rm900.sh fio ${{ matrix.profile }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pi8b-rm900-${{ matrix.profile }}
+          path: work/evidence/
+          retention-days: 30
