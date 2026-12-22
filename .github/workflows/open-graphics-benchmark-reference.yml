@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   benchmark:
-    name: CPU reference (${{ matrix.api }} ${{ matrix.size }})
+    name: CPU paired reference (${{ matrix.api }} ${{ matrix.order }})
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 12
@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         api: [gl, vk]
-        size: [320x240, 640x480]
+        order: [AB, BA]
     defaults:
       run:
         shell: bash
@@ -23,7 +23,7 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: '1'
       vblank_mode: '0'
       API: ${{ matrix.api }}
-      SIZE: ${{ matrix.size }}
+      ORDER: ${{ matrix.order }}
     steps:
       - name: Install ordinary public benchmark packages
         run: |
@@ -38,12 +38,15 @@ jobs:
       - name: Run bounded rendering benchmark with explicit CPU identity
         run: |
           set -euo pipefail
+          if [ "$ORDER" = AB ]; then sizes=(320x240 640x480); else sizes=(640x480 320x240); fi
           if [ "$API" = gl ]; then
               xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' glxinfo -B > evidence/backend.txt 2>&1
               grep -i 'OpenGL renderer string: .*llvmpipe' evidence/backend.txt
               glmark2 --list-scenes > evidence/scenes.txt
-              for i in 1 2 3; do
-                  timeout 45s xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' glmark2 --size "$SIZE" --off-screen --frame-end finish -b build:duration=2.0 > "evidence/sample-$i.txt" 2>&1
+              for SIZE in "${sizes[@]}"; do
+                  for i in 1 2 3; do
+                      timeout 45s xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' glmark2 --size "$SIZE" --off-screen --frame-end finish -b build:duration=2.0 > "evidence/sample-$SIZE-$i.txt" 2>&1
+                  done
               done
           else
               shopt -s nullglob
@@ -54,24 +57,29 @@ jobs:
               grep -i 'deviceName.*llvmpipe' evidence/backend.txt
               grep 'PHYSICAL_DEVICE_TYPE_CPU' evidence/backend.txt
               vkmark --list-scenes > evidence/scenes.txt
-              for i in 1 2 3; do
-                  timeout 45s xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' vkmark --winsys xcb --size "$SIZE" --present-mode immediate -b vertex:duration=2.0 > "evidence/sample-$i.txt" 2>&1
+              for SIZE in "${sizes[@]}"; do
+                  for i in 1 2 3; do
+                      timeout 45s xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' vkmark --winsys xcb --size "$SIZE" --present-mode immediate -b vertex:duration=2.0 > "evidence/sample-$SIZE-$i.txt" 2>&1
+                  done
               done
           fi
           python3 - <<'PY'
           import json,math,os,pathlib,re,statistics
           p=pathlib.Path("evidence")
-          api=os.environ["API"]; size=os.environ["SIZE"]
-          fps=[]
-          for i in range(1,4):
-              s=(p/f"sample-{i}.txt").read_text()
-              vals=re.findall(r"\bFPS:\s*([0-9]+(?:\.[0-9]+)?)",s)
-              if len(vals)!=1:
-                  raise SystemExit(f"sample {i} expected one per-scene FPS: {vals}")
-              f=float(vals[0])
-              if not math.isfinite(f) or f<=0: raise SystemExit("invalid FPS")
-              fps.append(f)
-          result={"result":"PASS","scope":"host CPU software benchmark only; not guest, physical GPU, conformance or acceptance", "api":api,"size":size,"scene":"build" if api=="gl" else "vertex","samples_fps":fps,"median_fps":statistics.median(fps),"min_fps":min(fps),"max_fps":max(fps),"hardware_qualified":False}
+          api=os.environ["API"]; order=os.environ["ORDER"]
+          measurements={}
+          for size in ("320x240","640x480"):
+              fps=[]
+              for i in range(1,4):
+                  s=(p/f"sample-{size}-{i}.txt").read_text()
+                  vals=re.findall(r"\bFPS:\s*([0-9]+(?:\.[0-9]+)?)",s)
+                  if len(vals)!=1:
+                      raise SystemExit(f"sample {i} expected one per-scene FPS: {vals}")
+                  f=float(vals[0])
+                  if not math.isfinite(f) or f<=0: raise SystemExit("invalid FPS")
+                  fps.append(f)
+              measurements[size]={"samples_fps":fps,"median_fps":statistics.median(fps),"min_fps":min(fps),"max_fps":max(fps)}
+          result={"result":"PASS","scope":"host CPU software benchmark only; not guest, physical GPU, conformance or acceptance", "api":api,"order":order,"scene":"build" if api=="gl" else "vertex","measurements":measurements,"hardware_qualified":False}
           (p/"result.json").write_text(json.dumps(result,indent=2)+"\n")
           PY
       - name: Retain diagnostic even if benchmark failed
@@ -85,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: open-graphics-bench-${{ matrix.api }}-${{ matrix.size }}
+          name: open-graphics-paired-${{ matrix.api }}-${{ matrix.order }}
           path: evidence/
           retention-days: 7
           if-no-files-found: error
