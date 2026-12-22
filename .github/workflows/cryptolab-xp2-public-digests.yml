@@ -1,0 +1,182 @@
+name: XP2 repeat public cross-platform digest compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cryptolab-xp2-public-digests.yml'
+permissions:
+  contents: read
+jobs:
+  xp2w-windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Exercise Windows PowerShell .NET public digest API
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $receipt = Join-Path $env:RUNNER_TEMP 'xp1-receipt'
+          New-Item -ItemType Directory -Force $receipt | Out-Null
+          @('scope=stock Windows .NET public digest API; not direct CNG qualification', "runner_os=$env:RUNNER_OS", "runner_arch=$env:RUNNER_ARCH", "workflow_sha=$env:GITHUB_SHA", "run_id=$env:GITHUB_RUN_ID") | Set-Content -Encoding ASCII (Join-Path $receipt 'scope.txt')
+          @("PowerShell=$($PSVersionTable.PSVersion)", "CLR=$([Environment]::Version)", "OS=$([Environment]::OSVersion.VersionString)") | Set-Content -Encoding ASCII (Join-Path $receipt 'versions.txt')
+          $expected = @('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad','cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0','ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f','e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b')
+          $short = [System.Text.Encoding]::ASCII.GetBytes('abc')
+          $long = [System.Text.Encoding]::ASCII.GetBytes(('a' * 1000000))
+          $actual = @()
+          $results = @()
+          $all = $true
+          for ($i=0; $i -lt 4; $i++) {
+            if ($i -lt 2) { $provider = [System.Security.Cryptography.SHA256]::Create() }
+            else { $provider = [System.Security.Cryptography.SHA512]::Create() }
+            if ($i % 2 -eq 0) { $message = $short } else { $message = $long }
+            try {
+              $observed = ([BitConverter]::ToString($provider.ComputeHash($message))).Replace('-','').ToLowerInvariant()
+              "$i|$($provider.GetType().FullName)" | Add-Content -Encoding ASCII (Join-Path $receipt 'providers.txt')
+            } finally { $provider.Dispose() }
+            $match = $observed -ceq $expected[$i]
+            if ($expected[$i][0] -eq '0') { $wrong = '1' + $expected[$i].Substring(1) } else { $wrong = '0' + $expected[$i].Substring(1) }
+            $reject = $observed -cne $wrong
+            $actual += "$i|$observed"
+            $results += "$i|$observed|$($match.ToString().ToLowerInvariant())|$($reject.ToString().ToLowerInvariant())"
+            $all = $all -and $match -and $reject
+          }
+          $actual | Set-Content -Encoding ASCII (Join-Path $receipt 'actual.txt')
+          $results | Set-Content -Encoding ASCII (Join-Path $receipt 'results.txt')
+          if (-not $all) { 'FAIL: public comparison mismatch' | Set-Content -Encoding ASCII (Join-Path $receipt 'status.txt'); throw 'Public comparison mismatch' }
+          'PASS: four public digest comparisons and four deliberately wrong-expected-digest comparator controls' | Set-Content -Encoding ASCII (Join-Path $receipt 'status.txt')
+      - name: Hash available receipt
+        if: always()
+        shell: powershell
+        run: |
+          $receipt = Join-Path $env:RUNNER_TEMP 'xp1-receipt'
+          Get-ChildItem -LiteralPath $receipt -File | Where-Object Name -ne 'manifest.sha256' | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content -Encoding ASCII (Join-Path $receipt 'manifest.sha256')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: xp2w-windows-dotnet
+          path: ${{ runner.temp }}/xp1-receipt/
+          retention-days: 7
+          if-no-files-found: error
+  xp2l-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Exercise stock OpenSSL public digest CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/xp1-receipt"
+          mkdir -p "$receipt"
+          printf '%s\n' 'scope=stock Linux OpenSSL CLI public digest; not kernel or hardware qualification' "runner_os=$RUNNER_OS" "runner_arch=$RUNNER_ARCH" "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > "$receipt/scope.txt"
+          openssl version -a > "$receipt/versions.txt"
+          python3 --version >> "$receipt/versions.txt"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1])
+          (p/'xp1-short').write_bytes(b'abc')
+          (p/'xp1-long').write_bytes(b'a'*1000000)
+          PY
+          i=0
+          : > "$receipt/actual.txt"
+          for algorithm in sha256 sha512; do
+            for message in short long; do
+              observed=$(openssl dgst "-$algorithm" -r "$RUNNER_TEMP/xp1-$message" | awk '{print $1}')
+              printf '%s|%s\n' "$i" "$observed" >> "$receipt/actual.txt"
+              i=$((i+1))
+            done
+          done
+          python3 - "$receipt/actual.txt" "$receipt/results.txt" <<'PY'
+          import pathlib, sys
+          expected = ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0","ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f","e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"]
+          actual = pathlib.Path(sys.argv[1]).read_text().splitlines()
+          assert len(actual) == len(expected), 'missing observations'
+          result = []
+          for i, (a, e) in enumerate(zip(actual, expected)):
+              case, observed = a.split('|')
+              assert case == str(i), 'case identity mismatch'
+              wrong = ('1' if e[0] == '0' else '0') + e[1:]
+              match = observed == e
+              rejected = observed != wrong
+              result.append(f'{i}|{observed}|{str(match).lower()}|{str(rejected).lower()}')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(result)+'\n')
+          assert all(x.endswith('|true|true') for x in result), 'public digest or comparison mismatch'
+          print('PASS: 4 public digest comparisons and 4 deliberately wrong-expected-digest comparator controls')
+          PY
+          echo 'PASS: ordinary OpenSSL CLI public digest; no kernel or hardware claim' > "$receipt/status.txt"
+      - name: Hash available receipt
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/xp1-receipt"
+          for name in *; do
+            if [ "$name" != manifest.sha256 ] && [ -f "$name" ]; then shasum -a 256 "$name"; fi
+          done > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: xp2l-linux-openssl
+          path: ${{ runner.temp }}/xp1-receipt/
+          retention-days: 7
+          if-no-files-found: error
+  xp2m-macos:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - name: Exercise stock Apple CryptoKit public digest API
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/xp1-receipt"
+          mkdir -p "$receipt"
+          printf '%s\n' 'scope=stock macOS CryptoKit public digest; no hardware claim' "runner_os=$RUNNER_OS" "runner_arch=$RUNNER_ARCH" "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > "$receipt/scope.txt"
+          swift --version > "$receipt/versions.txt"
+          sw_vers >> "$receipt/versions.txt"
+          python3 --version >> "$receipt/versions.txt"
+          cat > "$receipt/PublicDigest.swift" <<'EOF'
+          import Foundation
+          import CryptoKit
+          let short = Data("abc".utf8)
+          let long = Data(repeating: 97, count: 1000000)
+          func hex<T: Sequence>(_ x: T) -> String where T.Element == UInt8 {
+              x.map { String(format: "%02x", $0) }.joined()
+          }
+          print("0|" + hex(SHA256.hash(data: short)))
+          print("1|" + hex(SHA256.hash(data: long)))
+          print("2|" + hex(SHA512.hash(data: short)))
+          print("3|" + hex(SHA512.hash(data: long)))
+          EOF
+          swift "$receipt/PublicDigest.swift" > "$receipt/actual.txt"
+          python3 - "$receipt/actual.txt" "$receipt/results.txt" <<'PY'
+          import pathlib, sys
+          expected = ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0","ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f","e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"]
+          actual = pathlib.Path(sys.argv[1]).read_text().splitlines()
+          assert len(actual) == len(expected), 'missing observations'
+          result = []
+          for i, (a, e) in enumerate(zip(actual, expected)):
+              case, observed = a.split('|')
+              assert case == str(i), 'case identity mismatch'
+              wrong = ('1' if e[0] == '0' else '0') + e[1:]
+              match = observed == e
+              rejected = observed != wrong
+              result.append(f'{i}|{observed}|{str(match).lower()}|{str(rejected).lower()}')
+          pathlib.Path(sys.argv[2]).write_text('\n'.join(result)+'\n')
+          assert all(x.endswith('|true|true') for x in result), 'public digest or comparison mismatch'
+          print('PASS: 4 public digest comparisons and 4 deliberately wrong-expected-digest comparator controls')
+          PY
+          echo 'PASS: ordinary CryptoKit public digest; no hardware claim' > "$receipt/status.txt"
+      - name: Hash available receipt
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/xp1-receipt"
+          for name in *; do
+            if [ "$name" != manifest.sha256 ] && [ -f "$name" ]; then shasum -a 256 "$name"; fi
+          done > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: xp2m-macos-cryptokit
+          path: ${{ runner.temp }}/xp1-receipt/
+          retention-days: 7
+          if-no-files-found: error
