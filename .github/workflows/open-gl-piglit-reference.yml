@@ -48,7 +48,10 @@ jobs:
               continue
             fi
             sha256sum "$binary" >> evidence/binaries.sha256
-            if timeout 40s xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' "$binary" -auto > "evidence/$name.txt" 2>&1; then
+            args=(-auto)
+            if [ "$name" = gl-3.0-required-sized-texture-formats ]; then args=(30 -auto); fi
+            printf '%s %s\n' "$name" "${args[*]}" >> evidence/arguments.txt
+            if timeout 40s xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' "$binary" "${args[@]}" > "evidence/$name.txt" 2>&1; then
               printf '0\n' > "evidence/$name.exit"
             else
               printf '%s\n' "$?" > "evidence/$name.exit"
