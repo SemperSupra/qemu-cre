@@ -1,0 +1,240 @@
+name: Ordinary public grouped benchmark and compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ordinary-public-grouped-benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  generic-benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Install ordinary public distribution test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 nasm
+      - name: Group stock QEMU measurements
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/public-benchmark"
+          mkdir -p "$receipt"
+          cd "$receipt"
+          printf '%s\n' 'scope=stock QEMU public generic guest output timing; no crypto device' "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > scope.txt
+          qemu-system-x86_64 --version > versions.txt
+          nasm -v >> versions.txt
+          uname -m >> versions.txt
+          cat > boot.asm <<'ASM'
+          bits 16
+          org 0x7c00
+          jmp 0x0000:entry
+          entry:
+            cli
+            xor ax,ax
+            mov ds,ax
+            mov es,ax
+            mov ss,ax
+            mov sp,0x7c00
+            sti
+            cld
+            mov [drive],dl
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,0x80
+            out dx,al
+            mov dx,0x3f8
+            mov al,1
+            out dx,al
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,3
+            out dx,al
+          %ifdef DISK
+            mov bx,0x8000
+            mov ax,0x0201
+            mov cx,2
+            xor dh,dh
+            mov dl,[drive]
+            int 0x13
+            jc fail
+            mov si,sector_text
+            mov di,0x8000
+            mov cx,sector_len
+            repe cmpsb
+            jne fail
+            mov si,disk_ok
+            jmp print
+          fail:
+            mov si,disk_fail
+            jmp print
+          %else
+            mov si,uart_ok
+          %endif
+          print:
+            lodsb
+            test al,al
+            jz done
+            mov bl,al
+          ready:
+            mov dx,0x3fd
+            in al,dx
+            test al,0x20
+            jz ready
+            mov dx,0x3f8
+            mov al,bl
+            out dx,al
+            jmp print
+          done:
+            cli
+            hlt
+            jmp done
+          drive db 0
+          uart_ok db "CRE-PUBLIC-UART-PASS",10,0
+          disk_ok db "CRE-PUBLIC-DISK-PASS",10,0
+          disk_fail db "CRE-PUBLIC-DISK-FAIL",10,0
+          sector_text db "CRE-PUBLIC-SECTOR-OK"
+          sector_len equ $-sector_text
+          times 510-($-$$) db 0
+          dw 0xaa55
+          ASM
+          nasm -f bin boot.asm -o uart.bin
+          nasm -f bin -DDISK=1 boot.asm -o disk.bin
+          cat > benchmark.py <<'PY'
+          import json, pathlib, select, subprocess, time
+          p=pathlib.Path('.')
+          for probe in ('uart','disk'):
+              boot=(p/(probe+'.bin')).read_bytes()
+              assert len(boot)==512 and boot[-2:]==b'\x55\xaa'
+              image=(boot+b'CRE-PUBLIC-SECTOR-OK'.ljust(512,b'\0')).ljust(1440*1024,b'\0')
+              (p/(probe+'.img')).write_bytes(image)
+          samples=[]
+          for index in range(6):
+              for probe in ('uart','disk'):
+                  expected=('CRE-PUBLIC-'+probe.upper()+'-PASS').encode()
+                  args=['qemu-system-x86_64','-machine','pc,accel=tcg','-m','32M','-display','none','-monitor','none','-serial','stdio','-drive',f'file={probe}.img,if=floppy,format=raw,readonly=on','-boot','a','-net','none','-no-reboot','-no-shutdown']
+                  begin=time.monotonic_ns()
+                  with (p/f'{probe}-{index}.stderr').open('wb') as err:
+                      proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=err)
+                      try:
+                          deadline=time.monotonic()+15
+                          data=b''
+                          witness=None
+                          while time.monotonic()<deadline:
+                              ready,_,_=select.select([proc.stdout],[],[],max(0,deadline-time.monotonic()))
+                              if not ready: break
+                              part=proc.stdout.read1(256)
+                              if not part: break
+                              data+=part
+                              if expected+b'\n' in data:
+                                  witness=time.monotonic_ns()
+                                  break
+                      finally:
+                          if proc.poll() is None: proc.terminate()
+                          try: proc.wait(timeout=3)
+                          except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+                  (p/f'{probe}-{index}.serial').write_bytes(data)
+                  assert witness is not None and data.splitlines()==[expected], (probe,index,data)
+                  samples.append({'probe':probe,'iteration':index,'warmup':index==0,'elapsed_ns':witness-begin,'marker':expected.decode(),'process_returncode':proc.returncode})
+                  (p/'samples.json').write_text(json.dumps(samples,indent=2)+'\n')
+          print('PASS: 12 public guest output witnesses, 10 measured timings')
+          PY
+          python3 benchmark.py
+      - name: Hash available public benchmark receipts
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-benchmark"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ordinary-public-qemu-benchmark
+          path: ${{ runner.temp }}/public-benchmark/
+          retention-days: 7
+          if-no-files-found: error
+  public-numeric-compat:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    timeout-minutes: 8
+    steps:
+      - name: Public numeric example and ordinary digest compatibility
+        shell: bash
+        env:
+          PROFILE: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/public-numeric"
+          mkdir -p "$receipt"
+          cd "$receipt"
+          printf '%s\n' 'scope=public non-crypto numeric array example and unkeyed stock digest comparisons' "profile=$PROFILE" "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > scope.txt
+          uname -m > versions.txt
+          gcc --version >> versions.txt
+          sha256sum --version >> versions.txt
+          lscpu | grep -E '^(Architecture|Model name|Flags|Features):' > cpu.txt || true
+          cat > vector.c <<'C'
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          enum { N = 262144 };
+          static uint32_t a[N], b[N], c[N];
+          __attribute__((noinline)) static void add(const uint32_t *restrict x,const uint32_t *restrict y,uint32_t *restrict z) {
+            for (size_t i=0;i<N;i++) z[i]=x[i]+y[i];
+          }
+          int main(void) {
+            uint64_t sum=0;
+            for (size_t i=0;i<N;i++) {a[i]=(uint32_t)(i%1000);b[i]=(uint32_t)((3*i+7)%1000);}
+            add(a,b,c);
+            for (size_t i=0;i<N;i++) {
+              if (c[i]!=(i%1000)+((3*i+7)%1000)) return 1;
+              sum+=c[i];
+            }
+            printf("count=%u checksum=%llu\n",N,(unsigned long long)sum);
+            return 0;
+          }
+          C
+          gcc -O2 -fno-tree-vectorize vector.c -o scalar
+          if [ "$PROFILE" = arm64 ]; then opt=-mcpu=native; else opt=-march=native; fi
+          gcc -O3 "$opt" -fopt-info-vec-optimized=vectorization.txt vector.c -o vector
+          ./scalar > scalar.txt
+          ./vector > vector-result.txt
+          python3 - <<'PY'
+          import hashlib,pathlib,subprocess
+          p=pathlib.Path('.')
+          expected=f"count=262144 checksum={sum(i%1000+(3*i+7)%1000 for i in range(262144))}\n"
+          assert (p/'scalar.txt').read_text()==(p/'vector-result.txt').read_text()==expected
+          rows=[]
+          for alg in ('sha256','sha512'):
+              for label,msg in (('abc',b'abc'),('million-a',b'a'*1000000)):
+                  observed=subprocess.run([alg+'sum'],input=msg,stdout=subprocess.PIPE,check=True).stdout.decode().split()[0]
+                  expected=hashlib.new(alg,msg).hexdigest()
+                  assert observed==expected
+                  rows.append(f'{alg}|{label}|{observed}')
+          (p/'digests.txt').write_text('\n'.join(rows)+'\n')
+          print('PASS: numeric scalar and optimized result; four ordinary stock public digest comparisons')
+          PY
+          rm scalar vector
+      - name: Hash available public numeric receipts
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-numeric"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ordinary-public-numeric-${{ matrix.arch }}
+          path: ${{ runner.temp }}/public-numeric/
+          retention-days: 7
+          if-no-files-found: error
