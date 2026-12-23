@@ -74,6 +74,25 @@ func TestLocalNBD(t *testing.T) {
 					c.Close()
 					t.Fatal("retired provider still accepts connections")
 				}
+				// A failed open can leave a stale socket in our private temp directory.
+				// Attribute that removal to the fixture, never to the provider.
+				if round == 1 && errors.Is(e, syscall.ECONNREFUSED) {
+					if provider.ProcessState == nil || !provider.ProcessState.Exited() || provider.ProcessState.ExitCode() <= 0 {
+						t.Fatal("missing failed-open exit")
+					}
+					info, err := os.Lstat(socket)
+					must(err)
+					if info.Mode()&os.ModeSocket == 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+						t.Fatal("unexpected failed-open endpoint")
+					}
+					t.Logf("session=%s round=1 stale=ECONNREFUSED owned-socket=true cleanup=fixture", session)
+					must(os.Remove(socket))
+					c, e = net.DialTimeout("unix", socket, 200*time.Millisecond)
+					if e == nil {
+						c.Close()
+						t.Fatal("endpoint still accepts after cleanup")
+					}
+				}
 				if !errors.Is(e, syscall.ENOENT) {
 					t.Fatalf("ambiguous endpoint retirement: %v", e)
 				}
@@ -128,7 +147,7 @@ func TestLocalNBD(t *testing.T) {
 			deny := exec.CommandContext(ctx, "qemu-io", "-r", "-f", "raw", "-c", "write -P 0xa5 4096 4096", uri)
 			deny.Env = append(os.Environ(), "LC_ALL=C")
 			out, err := deny.CombinedOutput()
-			if err == nil || ctx.Err() != nil || !(bytes.Contains(out, []byte("Permission denied")) || bytes.Contains(out, []byte("read-only")) || bytes.Contains(out, []byte("Read-only"))) {
+			if err == nil || ctx.Err() != nil || !bytes.Equal(bytes.TrimSpace(out), []byte("qemu-io: Block node is read-only")) {
 				t.Fatalf("read-only control: %v %s", err, out)
 			}
 			after, err := os.ReadFile(disk)
