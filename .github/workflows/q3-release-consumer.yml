@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
       - name: Build and verify existing consumer
         env:
           GOTOOLCHAIN: local
@@ -28,14 +29,15 @@ jobs:
           MODE: ${{ matrix.mode }}
         run: |
           mkdir -p evidence
+          git show fa87f7e11b1cf9eca4f70b47566f4536a91e4c81:qualification/q3-release-consumer/check.py > /tmp/old-q3-check.py
           go test -count=1 ./... > evidence/go-test.txt
           go build -o /tmp/crectl-q3 ./cmd/crectl
           /tmp/crectl-q3 validate registry/capabilities > evidence/registry.txt
           sha256sum registry/capabilities/stock-virtual-graphics.json qualification/q3-release-consumer/check.py > evidence/source-sha256.txt
           if [ "$MODE" = optimized ]; then
-            python3 -O qualification/q3-release-consumer/check.py registry/capabilities/stock-virtual-graphics.json /tmp/crectl-q3 > evidence/receipt.json
+            python3 -O qualification/q3-release-consumer/check.py registry/capabilities/stock-virtual-graphics.json /tmp/crectl-q3 /tmp/old-q3-check.py > evidence/receipt.json
           else
-            python3 qualification/q3-release-consumer/check.py registry/capabilities/stock-virtual-graphics.json /tmp/crectl-q3 > evidence/receipt.json
+            python3 qualification/q3-release-consumer/check.py registry/capabilities/stock-virtual-graphics.json /tmp/crectl-q3 /tmp/old-q3-check.py > evidence/receipt.json
           fi
       - uses: actions/upload-artifact@v4
         if: always()
