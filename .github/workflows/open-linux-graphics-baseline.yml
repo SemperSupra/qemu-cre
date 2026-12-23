@@ -75,11 +75,13 @@ jobs:
           MODE: ${{ matrix.mode }}
         run: |
           mkdir -p shape-evidence
-          sha256sum qualification/open-linux-graphics-baseline/{group,test_group}.py > shape-evidence/source-sha256.txt
+          sha256sum qualification/open-linux-graphics-baseline/{group,test_group,test_receipt_contract}.py > shape-evidence/source-sha256.txt
           if [ "$MODE" = optimized ]; then
             python3 -O qualification/open-linux-graphics-baseline/test_group.py > shape-evidence/receipt.json
+            python3 -O qualification/open-linux-graphics-baseline/test_receipt_contract.py qualification/open-linux-graphics-baseline/group.py > shape-evidence/subprocess-receipt.json
           else
             python3 qualification/open-linux-graphics-baseline/test_group.py > shape-evidence/receipt.json
+            python3 qualification/open-linux-graphics-baseline/test_receipt_contract.py qualification/open-linux-graphics-baseline/group.py > shape-evidence/subprocess-receipt.json
           fi
       - uses: actions/upload-artifact@v4
         if: always()
