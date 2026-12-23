@@ -1,0 +1,35 @@
+name: CRE-07 ordinary atomic input fence rejection and recovery
+on:
+  push:
+    branches: [rdte/cre07-rutabaga-context-1222]
+    paths:
+      - 'hardware/accelerators/rutabaga/input_fence_cycle*'
+      - 'hardware/accelerators/rutabaga/test_input_fence_cycle.py'
+      - '.github/workflows/cre07-input-fence-cycle.yml'
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [plain, rutabaga]
+    env:
+      profile: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          (cd hardware/accelerators/rutabaga && python3 -B -m unittest -v test_input_fence_cycle test_mode_cycle && python3 -BO -m unittest -v test_input_fence_cycle test_mode_cycle) 2>&1 | tee out/oracle.log
+          bash hardware/accelerators/rutabaga/input_fence_cycle.sh 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: input-fence-cycle-${{ matrix.profile }}
+          path: out/
+          retention-days: 7
