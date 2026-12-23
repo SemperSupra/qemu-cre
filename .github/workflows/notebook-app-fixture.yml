@@ -1,0 +1,76 @@
+name: Ordinary notebook and browser application fixtures
+on:
+  pull_request:
+    paths:
+      - 'qualification/notebook-app-fixture/**'
+      - '.github/workflows/notebook-app-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  notebook-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Portable offline CPU fixture and explicit CUDA availability control
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=qualification/notebook-app-fixture/fixture.py
+          python3 "$app" compute --backend python --out "$RUNNER_TEMP/cpu"
+          python3 -O "$app" verify --out "$RUNNER_TEMP/cpu"
+          rc=0
+          python3 "$app" compute --backend cuda --out "$RUNNER_TEMP/cuda" || rc=$?
+          if [ "$rc" = 2 ]; then
+              python3 -O "$app" verify --allow-unavailable --out "$RUNNER_TEMP/cuda"
+          elif [ "$rc" = 0 ]; then
+              python3 -O "$app" verify --out "$RUNNER_TEMP/cuda"
+          else
+              exit "$rc"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: notebook-fixture
+          path: |
+            ${{ runner.temp }}/cpu
+            ${{ runner.temp }}/cuda
+          retention-days: 7
+          if-no-files-found: warn
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [headless, virtual-headed]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned ordinary browser test dependency
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser-venv"
+          "$RUNNER_TEMP/browser-venv/bin/python" -m pip install --only-binary=:all: playwright==1.66.1
+          "$RUNNER_TEMP/browser-venv/bin/python" -m pip freeze
+          "$RUNNER_TEMP/browser-venv/bin/python" -m playwright install chromium
+      - name: Render and preserve pixels with exact reference
+        env:
+          FIXTURE_MODE: ${{ matrix.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=qualification/notebook-app-fixture/fixture.py
+          py="$RUNNER_TEMP/browser-venv/bin/python"
+          if [ "$FIXTURE_MODE" = virtual-headed ]; then
+            xvfb-run -a "$py" "$app" browser --mode virtual-headed --out "$RUNNER_TEMP/browser"
+          else
+            "$py" "$app" browser --mode headless --out "$RUNNER_TEMP/browser"
+          fi
+          "$py" -O "$app" verify --out "$RUNNER_TEMP/browser"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: browser-${{ matrix.mode }}
+          path: ${{ runner.temp }}/browser
+          retention-days: 7
+          if-no-files-found: warn
