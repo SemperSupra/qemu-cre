@@ -1,0 +1,40 @@
+name: EM-R5 native model adapters
+on:
+  push:
+    branches: [em-native-r5-20261223]
+permissions:
+  contents: read
+jobs:
+  native:
+    name: EM-R5 ${{ matrix.cell }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [timer-pi2, timer-pi3, gpio-pi2, gpio-pi3, gpu]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-system-gui
+      - name: Native QEMU model and independent receipt oracle
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          printf '%s\n' "$GITHUB_SHA" > evidence/head.txt
+          dpkg-query -W qemu-system-arm qemu-system-gui > evidence/packages.txt
+          sha256sum qualification/emulator-primitives-r{4,5}/*.py > evidence/source.sha256
+          python3 qualification/emulator-primitives-r5/native.py "$CELL" --out evidence/receipt.json 2>&1 | tee evidence/native.log
+          python3 qualification/emulator-primitives-r5/validate.py evidence/receipt.json | tee evidence/validation.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: em-r5-${{ matrix.cell }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
