@@ -1,0 +1,29 @@
+name: CRE-07 ordinary held KMS visual acknowledgement P2
+on:
+  push:
+    branches: [rdte/cre07-hos-held-ack-1223]
+    paths:
+      - 'hardware/accelerators/rutabaga/held_kms*'
+      - 'hardware/accelerators/rutabaga/test_held_kms.py'
+      - '.github/workflows/cre07-held-kms.yml'
+permissions:
+  contents: read
+jobs:
+  grouped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          bash hardware/accelerators/rutabaga/held_kms.sh 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: held-kms-plain-rutabaga-p2
+          path: out/
+          retention-days: 7
+
