@@ -1,7 +1,7 @@
-name: Pi guest driver admission and request-level trace R4
+name: Pi guest module admission and I2C sensor transaction
 on:
   push:
-    branches: [rdte/pi-guest-kconfig-trace-r4-20261223]
+    branches: [rdte/pi-guest-i2c-modules-20261223]
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        order: [guest, trace]
+        order: [guest]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -43,6 +43,14 @@ jobs:
         run: |
           set -euo pipefail
           gh run download 50957359156 --name pi8b-preflight-fio --dir package-reference --repo SemperSupra/qemu-cre
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: raspberrypi/linux
+          ref: c9052a63bb0e133439573d6eb78cfa98c36f19bf
+          path: linux
+          persist-credentials: false
+      - name: Build exact-source compatibility modules against original kernel receipt
+        run: bash experiments/arm/ext4-console/pi-guest-i2c-modules.sh
       - name: Run matched read-tail or guest-driver diagnostic
         env:
           PI_TAIL_ORDER: ${{ matrix.order }}
@@ -50,6 +58,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pi-guest-trace-r4-${{ matrix.order }}
+          name: pi-guest-i2c-module-admission
           path: work/evidence/
           retention-days: 30

@@ -157,6 +157,15 @@ if test -L /sys/bus/sdio/devices/mmc1:1234:1/driver; then echo "CRE_BOUND $(read
 if test "$(cat /etc/cre-read-order)" = guest; then
   echo CRE_GUEST_PROBE_BEGIN
   while IFS= read -r line; do printf 'CRE_GUEST_IRQ_BEFORE %s\n' "$line"; done < /proc/interrupts
+  echo CRE_GUEST_MODULE_ADMISSION_BEGIN
+  for m in regmap-i2c i2c-bcm2835 lm75 i2c-dev; do
+    f="/cre-modules/$m.ko"
+    if test -r "$f"; then
+      echo "CRE_GUEST_MODULE_INPUT $(sha256sum "$f")"
+      if insmod "$f" 2>&1; then echo "CRE_GUEST_INSMOD $m rc=0"; else echo "CRE_GUEST_INSMOD $m rc=$?"; fi
+    else echo "CRE_GUEST_MODULE_MISSING $m"; fi
+  done
+  echo CRE_GUEST_MODULE_ADMISSION_END
   echo CRE_GUEST_KCONFIG_BEGIN
   for k in /proc/config.gz /sys/module/i2c_bcm2835 /sys/module/i2c_dev /sys/bus/platform/drivers/i2c-bcm2835 /lib/modules/"$(uname -r)"; do
     if test -e "$k"; then echo "CRE_GUEST_KCONFIG_PRESENT $k"; else echo "CRE_GUEST_KCONFIG_ABSENT $k"; fi
@@ -192,6 +201,13 @@ if test "$(cat /etc/cre-read-order)" = guest; then
     else
       echo "CRE_GUEST_I2C_BIND_UNAVAILABLE $a"
     fi
+    if printf "tmp105 0x51\n" > "$a/new_device" 2>/dev/null; then
+      neg="/sys/bus/i2c/devices/$b-0051"
+      negative=0
+      for f in "$neg"/hwmon/hwmon*/temp1_input; do if test -r "$f" && cat "$f" >/dev/null 2>&1; then negative=$((negative+1)); fi; done
+      echo "CRE_GUEST_I2C_ABSENT_ADDRESS_READ_COUNT $a count=$negative"
+      printf "0x51\n" > "$a/delete_device" 2>/dev/null || echo CRE_GUEST_I2C_NEGATIVE_CLEANUP_UNAVAILABLE
+    else echo "CRE_GUEST_I2C_ABSENT_ADDRESS_REJECTED $a"; fi
   done
   echo "CRE_GUEST_I2C_READ_COUNT $found"
   for d in /sys/class/dma/* /sys/bus/platform/drivers/*dma*; do test ! -e "$d" || echo "CRE_GUEST_DMA $d"; done
@@ -397,6 +413,7 @@ echo "CRE_SOAK_END mode=$mode boot=$after"
 printf "CRE_SOAK_ROOT %s %s\n" "$(findmnt -n -o SOURCE,FSTYPE /)" "$(sha256sum /usr/lib/os-release | cut -d' ' -f1)"
 SOAK
 cp /out/cre_live.ko /guest/
+if test -d /out/cre-modules; then cp -r /out/cre-modules /guest/cre-modules; fi
 # ext4 starts at 4 MiB inside a 512 MiB file. MBR is written by the host.
 truncate -s 512M /out/card.raw
 mkfs.ext4 -q -F -b 4096 -L crearm -d /guest -U 8e33f49a-d7a0-4bfc-a0d4-67139d7622af \
