@@ -7,3 +7,6 @@ The bounded workflow is `.github/workflows/open-linux-graphics-baseline.yml`; ea
 
 ## Producer receipt shape guard
 The producer validates exact integer types (excluding booleans), four typed ordered frame records, dimensions/check counts, zero mismatch, digest shape, guest cursor condition and actual VirGL exactness flag. Run `python3 qualification/open-linux-graphics-baseline/test_group.py` and the same command with `python3 -O`. These isolated subprocess doubles deliberately contain no raw graphics; they exercise the receipt contract, not raw witness acceptance. The independent archive verifier still must check actual raw pixels and exact source and runtime identities. Native blocks remain independent and unchanged in workload; no hard CPU, Venus or physical GPU qualification.
+
+## Reviewed successor
+Fixed lane identity, exact 1280×800 dimensions, single unambiguous disabled cursor argument and duplicate JSON object keys fail closed. `test_review.py group.py` executes isolated actual subprocess doubles in both lane orders. Run it in normal and optimized Python; no QEMU execution occurs in these tests. Independent actual raw archive replay remains mandatory.
