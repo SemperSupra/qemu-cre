@@ -58,3 +58,33 @@ jobs:
           path: evidence/
           retention-days: 7
           if-no-files-found: error
+  producer-shape:
+    name: Producer receipt shape (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, optimized]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Exercise receipt shape without native graphics
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          mkdir -p shape-evidence
+          sha256sum qualification/open-linux-graphics-baseline/{group,test_group}.py > shape-evidence/source-sha256.txt
+          if [ "$MODE" = optimized ]; then
+            python3 -O qualification/open-linux-graphics-baseline/test_group.py > shape-evidence/receipt.json
+          else
+            python3 qualification/open-linux-graphics-baseline/test_group.py > shape-evidence/receipt.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: producer-shape-${{ matrix.mode }}
+          path: shape-evidence/
+          retention-days: 7
+          if-no-files-found: error
