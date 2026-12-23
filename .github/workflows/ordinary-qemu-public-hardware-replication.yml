@@ -1,0 +1,158 @@
+name: Ordinary stock QEMU public virtual hardware replication
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ordinary-qemu-public-hardware-replication.yml'
+permissions:
+  contents: read
+jobs:
+  public-smoke:
+    name: public-smoke-${{ matrix.probe }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [uart, disk]
+    steps:
+      - name: Install ordinary public distribution test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 nasm
+      - name: Run stock virtual hardware with self-authored public fixture
+        shell: bash
+        env:
+          PROBE: ${{ matrix.probe }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/public-hw"
+          mkdir -p "$receipt"
+          cd "$receipt"
+          printf '%s\n' "scope=stock QEMU TCG generic public fixture, not crypto device" "probe=$PROBE" "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > scope.txt
+          qemu-system-x86_64 --version > versions.txt
+          nasm -v >> versions.txt
+          dpkg-query -W qemu-system-x86 nasm >> versions.txt
+          cat > boot.asm <<'ASM'
+          bits 16
+          org 0x7c00
+          jmp 0x0000:entry
+          entry:
+            cli
+            xor ax,ax
+            mov ds,ax
+            mov es,ax
+            mov ss,ax
+            mov sp,0x7c00
+            sti
+            cld
+            mov [drive],dl
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,0x80
+            out dx,al
+            mov dx,0x3f8
+            mov al,1
+            out dx,al
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,3
+            out dx,al
+          %ifdef DISK
+            mov bx,0x8000
+            mov ax,0x0201
+            mov cx,2
+            xor dh,dh
+            mov dl,[drive]
+            int 0x13
+            jc fail
+            mov si,sector_text
+            mov di,0x8000
+            mov cx,sector_len
+            repe cmpsb
+            jne fail
+            mov si,disk_ok
+            jmp print
+          fail:
+            mov si,disk_fail
+            jmp print
+          %else
+            mov si,uart_ok
+          %endif
+          print:
+            lodsb
+            test al,al
+            jz done
+            mov bl,al
+          ready:
+            mov dx,0x3fd
+            in al,dx
+            test al,0x20
+            jz ready
+            mov dx,0x3f8
+            mov al,bl
+            out dx,al
+            jmp print
+          done:
+            cli
+            hlt
+            jmp done
+          drive db 0
+          uart_ok db "CRE-PUBLIC-UART-PASS",10,0
+          disk_ok db "CRE-PUBLIC-DISK-PASS",10,0
+          disk_fail db "CRE-PUBLIC-DISK-FAIL",10,0
+          sector_text db "CRE-PUBLIC-SECTOR-OK"
+          sector_len equ $-sector_text
+          times 510-($-$$) db 0
+          dw 0xaa55
+          ASM
+          if [ "$PROBE" = disk ]; then
+            nasm -f bin -DDISK=1 boot.asm -o boot.bin
+            expected=CRE-PUBLIC-DISK-PASS
+          else
+            nasm -f bin boot.asm -o boot.bin
+            expected=CRE-PUBLIC-UART-PASS
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          boot=Path("boot.bin").read_bytes()
+          assert len(boot)==512 and boot[-2:]==b"\x55\xaa"
+          payload=b"CRE-PUBLIC-SECTOR-OK"
+          image=boot+payload.ljust(512,b"\0")
+          Path("public-floppy.img").write_bytes(image.ljust(1440*1024,b"\0"))
+          PY
+          printf '%s\n' "$expected" > expected.txt
+          set +e
+          timeout 20s qemu-system-x86_64 -machine pc,accel=tcg -m 32M -display none -monitor none -serial file:serial.txt -drive file=public-floppy.img,if=floppy,format=raw,readonly=on -boot a -net none -no-reboot -no-shutdown > qemu-stdout.txt 2> qemu-stderr.txt
+          rc=$?
+          set -e
+          printf '%s\n' "qemu_exit=$rc" > process.txt
+          if ! grep -Fxq "$expected" serial.txt; then
+            echo 'FAIL: expected guest serial witness absent' | tee status.txt
+            exit 1
+          fi
+          if grep -Fq 'CRE-PUBLIC-DISK-FAIL' serial.txt; then
+            echo 'FAIL: scratch-sector comparison' | tee status.txt
+            exit 1
+          fi
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
+            echo 'FAIL: unexpected QEMU process exit' | tee status.txt
+            exit 1
+          fi
+          echo 'PASS: observed public guest marker from stock virtual hardware' > status.txt
+      - name: Hash available public fixture receipts
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-hw"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ordinary-public-hw-${{ matrix.probe }}
+          path: ${{ runner.temp }}/public-hw/
+          retention-days: 7
+          if-no-files-found: error
