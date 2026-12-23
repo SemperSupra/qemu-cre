@@ -1,0 +1,56 @@
+name: CRE-07 HOS REPRO-01 stock runtime artifact
+on:
+  push:
+    branches: [rdte/hos-stock-repro-artifact-20261223]
+    paths:
+      - 'hardware/accelerators/rutabaga/hos_repro_*'
+      - '.github/workflows/cre07-hos-repro01.yml'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -p pins
+          sudo apt-get update -qq
+          python3 hardware/accelerators/rutabaga/hos_repro_resolve.py > pins/pins.json
+          cat pins/pins.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hos-repro01-package-pins
+          path: pins/pins.json
+          retention-days: 7
+  consume:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        block: [1, 2]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: hos-repro01-package-pins
+          path: pins
+      - run: |
+          set -o pipefail
+          mkdir -p out
+          printf '%s\n' '${{ matrix.block }}' > out/block.txt
+          bash hardware/accelerators/rutabaga/hos_repro_stock.sh pins/pins.json 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hos-repro01-consume-block-${{ matrix.block }}
+          path: out/
+          retention-days: 7
