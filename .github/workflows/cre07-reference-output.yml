@@ -1,0 +1,110 @@
+name: CRE-07 ordinary graphics software-reference output
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cre07-reference-output.yml"
+permissions: {}
+jobs:
+  reference:
+    name: "Ordinary software reference (${{ matrix.cell }}, repeat ${{ matrix.replica }})"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [display, opengl, vulkan]
+        replica: [2, 3]
+    env:
+      CELL: "${{ matrix.cell }}"
+    steps:
+      - name: Install distribution graphics samples and capture tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb x11-utils x11-xserver-utils imagemagick python3-pil mesa-utils libgl1-mesa-dri mesa-vulkan-drivers vulkan-tools
+          dpkg-query -W xvfb x11-utils x11-xserver-utils imagemagick python3-pil mesa-utils libgl1-mesa-dri mesa-vulkan-drivers vulkan-tools | tee evidence/packages.txt
+          uname -srm | tee evidence/kernel.txt
+      - name: Capture and check ordinary sample graphics output
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DISPLAY=:77
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export GALLIUM_DRIVER=llvmpipe
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/cre07-reference-runtime"
+          mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+          mkdir -p evidence
+          Xvfb "$DISPLAY" -screen 0 640x480x24 -nolisten tcp -noreset >evidence/xvfb.log 2>&1 &
+          xp=$!
+          app=""
+          trap 'if [ -n "$app" ]; then kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; fi; kill "$xp" 2>/dev/null || true; wait "$xp" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do if xdpyinfo >/dev/null 2>&1; then break; fi; sleep 0.3; done
+          xdpyinfo > evidence/display-info.txt
+          xsetroot -solid '#234567'
+          timeout 10s import -window root evidence/baseline.png
+          if [ "$CELL" = opengl ]; then
+            glxinfo -B | tee evidence/backend.txt
+            grep -qi 'llvmpipe' evidence/backend.txt
+            stdbuf -oL -eL glxgears -info >evidence/sample.txt 2>&1 &
+            app=$!
+          elif [ "$CELL" = vulkan ]; then
+            mapfile -t icds < <(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd[^/]*\.json$')
+            test "${#icds[@]}" = 1
+            export VK_DRIVER_FILES="${icds[0]}"
+            export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+            sha256sum "$VK_DRIVER_FILES" >evidence/icd-digest.txt
+            vulkaninfo --summary >evidence/backend.txt 2>&1
+            cat evidence/backend.txt
+            grep -qi 'PHYSICAL_DEVICE_TYPE_CPU' evidence/backend.txt
+            grep -qi 'llvmpipe' evidence/backend.txt
+            stdbuf -oL -eL vkcube >evidence/sample.txt 2>&1 &
+            app=$!
+          fi
+          if [ -n "$app" ]; then
+            sleep 3 # fixed sample warm-up; initial blank frame is not output
+            for i in $(seq 1 5); do
+              sleep 1
+              kill -0 "$app"
+              timeout 10s import -window root "evidence/frame-$i.png"
+            done
+          else
+            timeout 10s import -window root evidence/frame-1.png
+          fi
+          xwininfo -root -tree >evidence/window-list.txt
+          /usr/bin/python3 - <<'PY' | tee evidence/result.json
+          import json, os
+          from pathlib import Path
+          from PIL import Image, ImageChops
+          cell = os.environ["CELL"]
+          baseline = Image.open("evidence/baseline.png").convert("RGB")
+          expected = (35, 69, 103)
+          count = sum(p == expected for p in baseline.getdata())
+          if baseline.size != (640, 480) or count != 640*480:
+              raise SystemExit("baseline did not match solid display fixture")
+          frames = []
+          for path in sorted(Path("evidence").glob("frame-*.png")):
+              image = Image.open(path).convert("RGB")
+              if image.size != baseline.size:
+                  raise SystemExit("frame geometry mismatch")
+              changed = sum(p != (0,0,0) for p in ImageChops.difference(baseline, image).getdata())
+              distinct = len(set(image.getdata()))
+              frames.append({"file": path.name, "changed_pixels": changed, "distinct_colors": distinct})
+          if cell == "display":
+              passed = len(frames) == 1 and frames[0]["changed_pixels"] == 0
+          else:
+              passed = len(frames) == 5 and all(f["changed_pixels"] >= 2000 and f["distinct_colors"] >= 8 for f in frames)
+          print(json.dumps({"cell":cell,"scope":"host-software-reference-only","baseline_exact_pixels":count,"frames":frames,"reference_output_check":passed,"virtual_guest_rendering_tested":False,"physical_gpu_qualified":False},sort_keys=True))
+          if not passed:
+              raise SystemExit("reference output check failed")
+          PY
+          sha256sum evidence/*.png | tee evidence/image-sha256.txt
+      - name: Preserve ordinary reference output and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reference-${{ matrix.cell }}-repeat-${{ matrix.replica }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
