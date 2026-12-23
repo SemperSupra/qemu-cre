@@ -1,0 +1,35 @@
+name: Ordinary native API graphics and compute BATCH-ALLOC-02
+on:
+  pull_request:
+    paths:
+      - 'qualification/batch-alloc-02/**'
+      - '.github/workflows/batch-alloc-02.yml'
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: python3 qualification/batch-alloc-02/group.py --mode mac-apigpu-group --out "$RUNNER_TEMP/batch-alloc-02"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mac-apigpu-group
+          path: ${{ runner.temp }}/batch-alloc-02
+          retention-days: 7
+          if-no-files-found: warn
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: python3 qualification/batch-alloc-02/group.py --mode linux-vulkan-group --out "$RUNNER_TEMP/batch-alloc-02"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: linux-vulkan-group
+          path: ${{ runner.temp }}/batch-alloc-02
+          retention-days: 7
+          if-no-files-found: warn
