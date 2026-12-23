@@ -1,0 +1,37 @@
+name: ARM Linux SD request geometry
+on:
+  push:
+    branches: [rdte/linux-ext4-console-20261216]
+    paths:
+      - '.github/workflows/cre-sd-geometry.yml'
+      - 'experiments/arm/sd-geometry/**'
+permissions:
+  contents: read
+jobs:
+  sd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install stock emulation and cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-arm gcc-arm-linux-gnueabihf libc6-dev-armhf-cross curl python3
+      - name: Observe Linux block requests from two fresh boots
+        run: bash experiments/arm/sd-geometry/run.sh
+      - name: Retain diagnostic tail on failure
+        if: failure()
+        run: |
+          for f in evidence/*/{stderr,uart0,uart1}; do
+            if test -f "$f"; then echo "$f"; tail -c 1700 "$f"; fi
+          done
+      - name: Retain diagnostic evidence without kernel, DTB or disk
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sd-geometry-raspi2b
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: warn

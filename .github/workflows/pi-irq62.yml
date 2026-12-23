@@ -1,0 +1,32 @@
+name: Pi 3B secondary response and IRQ62
+on:
+  push:
+    branches: [rdte/pi3-irq62-20261216]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [both, secondary]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-arm device-tree-compiler
+          mkdir evidence
+          git rev-parse HEAD > evidence/source.txt
+          qemu-system-aarch64 --version > evidence/version
+          sha256sum "$(command -v qemu-system-aarch64)" >> evidence/version
+          timeout 160 python3 -Bu experiments/arm/ext4-console/irq62.py ${{ matrix.mode }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: irq62-${{ matrix.mode }}
+          path: evidence/
+          retention-days: 14

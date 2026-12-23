@@ -1,0 +1,29 @@
+--- a/hw/gpio/bcm2835_gpio.c
++++ b/hw/gpio/bcm2835_gpio.c
+@@ -19,6 +19,7 @@
+ #include "hw/sysbus.h"
+ #include "migration/vmstate.h"
+ #include "hw/sd/sd.h"
++#include "hw/sd/sdhci.h"
+ #include "hw/gpio/bcm2835_gpio.h"
+ #include "hw/irq.h"
+ 
+@@ -96,8 +97,17 @@
+             && (s->fsel[52] == 4) /* SD_DATA2_R */
+             && (s->fsel[53] == 4) /* SD_DATA3_R */
+             ) {
+-        /* SDHost controller selected */
++        SDHCIState *host = SYSBUS_SDHCI(s->sdbus_sdhci->qbus.parent);
++        uint16_t clock_before_route = host->clkcon;
++
++        /*
++         * GPIO mux changes detach the boot card, but do not gate the
++         * controller clock for the separate SDIO pins. Preserve the
++         * programmed clock across this synchronous routing operation.
++         * Leave real removal, power, card status and IRQ handling alone.
++         */
+         sdbus_reparent_card(s->sdbus_sdhci, s->sdbus_sdhost);
++        host->clkcon = clock_before_route;
+         s->sd_fsel = 4;
+     }
+ }

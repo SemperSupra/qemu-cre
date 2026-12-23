@@ -1,0 +1,15 @@
+{
+  "schema": "cre.capability/v1",
+  "id": "cre.sensor.tcg.mips-memory-success",
+  "workstream": "CRE-03",
+  "product": "instrumented-runtime",
+  "kind": "sensor",
+  "interface": "cre.public.mips-tcg-memory/1",
+  "availability": "not-connected",
+  "qualification": "candidate",
+  "classification": "public-synthetic",
+  "description": "Proposed exact-source MIPS BE executed-PC and successful-memory callback witness.",
+  "scope": "External synthetic MIPS 8.2.2 QEMU-user stacked experimental PR only; original FRITZ binary and connected workspace not admitted.",
+  "sources": [{"repository":"SemperSupra/agent-dispatch","commit":"2f22405b4ee01682808739418dd60ae9adaf105b","pull_request":1566}],
+  "evidence": []
+}

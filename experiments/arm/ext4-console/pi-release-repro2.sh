@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1760000000 CCACHE_DISABLE=1
+top=$PWD; d=$top/work/evidence; here=$top/experiments/arm/ext4-console
+mkdir -p "$d"
+trap 'rc=$?; echo "$rc" > "$d/exit.txt"' EXIT
+git rev-parse HEAD > "$d/source.txt"
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends libglib2.0-dev libpixman-1-dev libfdt-dev zlib1g-dev ninja-build meson python3-venv python3-tomli python3-pip device-tree-compiler
+gcc --version > "$d/toolchain.txt"; ld --version >> "$d/toolchain.txt"; dpkg-query -W > "$d/packages.txt"
+(cd /proc; grep -m1 'model name' cpuinfo) > "$d/cpu.txt"
+cd donor
+test "$(git rev-parse HEAD)" = 9751c62358073580cbf330a4df22077a7c6a407c
+patch -p1 --fuzz=0 < "$here/rc2.patch"
+python3 "$here/install.py"
+configure() {
+ ../configure --target-list=aarch64-softmmu --without-default-features --enable-tcg --enable-fdt=system --enable-trace-backends=log --enable-tests --disable-werror --disable-docs --disable-install-blobs --extra-cflags='-O1 -march=x86-64 -mtune=generic'
+}
+# Stage dependency checkout before either measured configure/build.
+mkdir out; cd out; configure > "$d/prefetch.log" 2>&1; cd ..
+mv out "$RUNNER_TEMP/pi-config-prefetch"
+git status --porcelain=v1 > "$d/source-status.txt"
+git diff --binary > "$d/source.diff"
+for s in keycodemapdb berkeley-softfloat-3 berkeley-testfloat-3; do git -C "subprojects/$s" rev-parse HEAD; done > "$d/subprojects.txt"
+for n in 1 2; do
+ mkdir out; cd out
+ configure > "$d/configure-$n.log" 2>&1
+ ninja -t commands qemu-system-aarch64 > "$d/commands-$n.txt"
+ ninja -j4 qemu-system-aarch64 > "$d/build-$n.log" 2>&1
+ sha256sum qemu-system-aarch64 > "$d/binary-$n.sha256"
+ readelf -W -S -n qemu-system-aarch64 > "$d/elf-$n.txt"
+ nm -S --size-sort qemu-system-aarch64 > "$RUNNER_TEMP/pi-symbols-$n"
+ find . -maxdepth 2 -type f \( -name 'config-host.h' -o -name 'qemu-version.h' -o -name '*config-target.h' \) -print0 | sort -z | xargs -0 -r sha256sum > "$d/generated-$n.sha256"
+ cp qemu-system-aarch64 "$RUNNER_TEMP/pi-repro-$n"
+ cd ..
+ mv out "$RUNNER_TEMP/pi-repro-build-$n"
+ git status --porcelain=v1 > "$d/source-status-$n.txt"
+ cmp "$d/source-status.txt" "$d/source-status-$n.txt"
+done
+for what in commands generated elf; do
+ case "$what" in commands) suffix=txt;; generated) suffix=sha256;; elf) suffix=txt;; esac
+ if cmp -s "$d/$what-1.$suffix" "$d/$what-2.$suffix"; then echo same; else echo different; fi > "$d/$what-comparison.txt"
+done
+if cmp -s "$RUNNER_TEMP/pi-repro-1" "$RUNNER_TEMP/pi-repro-2"; then echo identical; else echo different; fi > "$d/full.txt"
+diff -u "$RUNNER_TEMP/pi-symbols-1" "$RUNNER_TEMP/pi-symbols-2" > "$RUNNER_TEMP/pi-symbols.diff" || test "$?" = 1
+head -1000 "$RUNNER_TEMP/pi-symbols.diff" > "$d/symbols.diff"

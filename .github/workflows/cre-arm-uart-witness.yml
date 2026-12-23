@@ -1,0 +1,52 @@
+name: ARM bare-metal UART and block entry
+on:
+  push:
+    branches: [rdte/arm-uart-boot-witness-20261216]
+    paths:
+      - '.github/workflows/cre-arm-uart-witness.yml'
+      - 'experiments/arm/uart-witness/**'
+permissions:
+  contents: read
+jobs:
+  witness:
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [raspi2b, raspi3b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install stock system emulation and assemblers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-arm binutils-arm-linux-gnueabihf binutils-aarch64-linux-gnu
+      - name: Observe two independent launches of the synthetic guest
+        run: bash experiments/arm/uart-witness/run.sh ${{ matrix.board }}
+      - name: Fetch and verify the public function exporter
+        run: |
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/SemperSupra/agent-dispatch/2ae22a7613ab068c3d0cf0e6109c0102376a95e7/scripts/ghidra/ReversingExportFunctions.java -o "$RUNNER_TEMP/ReversingExportFunctions.java"
+          test "$(git hash-object "$RUNNER_TEMP/ReversingExportFunctions.java")" = c1a21f15f265ad07dd054652a54c4b18f2374e71
+      - name: Check Ghidra ranges against both executed traces
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          curl -fsSL --retry 2 https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip -o "$RUNNER_TEMP/ghidra.zip"
+          echo "ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db  $RUNNER_TEMP/ghidra.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/ghidra.zip" -d "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/project"
+          timeout 240 "$RUNNER_TEMP/ghidra_12.1.4_PUBLIC/support/analyzeHeadless" "$RUNNER_TEMP/project" UART -import "$PWD/out/guest.elf" -scriptPath "$RUNNER_TEMP" -postScript ReversingExportFunctions.java "$PWD/out/ghidra.json" -deleteProject
+          cat out/ghidra.json
+          cd out
+          python3 ../experiments/arm/uart-witness/verify.py ${{ matrix.board }} correlated
+      - name: Preserve raw traces and any partial result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: arm-uart-${{ matrix.board }}
+          path: out/
+          retention-days: 14
+          if-no-files-found: warn

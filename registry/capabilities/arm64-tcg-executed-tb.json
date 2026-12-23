@@ -1,0 +1,15 @@
+{
+  "schema": "cre.capability/v1",
+  "id": "cre.sensor.tcg.arm64-tb-execution",
+  "workstream": "CRE-03",
+  "product": "instrumented-runtime",
+  "kind": "sensor",
+  "interface": "cre.tcg.exec-vs-translation/1",
+  "availability": "not-connected",
+  "qualification": "external-synthetic",
+  "classification": "public-synthetic",
+  "description": "Cross-vantage executed translation-block callbacks from a public synthetic ARM64 QEMU guest.",
+  "scope": "External QEMU 8.2.2 ARM64 TCG fixture only; not instruction retirement, silicon cycles, actual Meta target or a CRE workspace adapter.",
+  "sources": [{"repository":"SemperSupra/agent-dispatch","commit":"3fed262bb935ae8e07883e423a594ed670f51fb0","pull_request":1562}],
+  "evidence": [{"url":"https://github.com/SemperSupra/agent-dispatch/actions/runs/49066981318","claim":"Producer synthetic R0 source/event receipt; not independently requalified by this repository."}]
+}
