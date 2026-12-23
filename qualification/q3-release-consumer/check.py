@@ -17,8 +17,8 @@ def local_pin(raw):
                 m.get("id")=="cre.evidence.stock-virtual-graphics" and
                 m.get("availability")=="not-connected" and m.get("qualification")=="candidate" and
                 m.get("classification")=="public-synthetic" and
-                m.get("sources")==[{"repository":"SemperSupra/qemu-cre","commit":"483c9df1892aa9687dc552844b12f0adee076cff","pull_request":85}] and
-                [e["url"] for e in m["evidence"]]==["https://github.com/SemperSupra/qemu-cre/actions/runs/51248370165","https://github.com/SemperSupra/qemu-cre/pull/85"])
+                m.get("sources")==[{"repository":"SemperSupra/qemu-cre","commit":"145b79bccce7eff85dee287c271db1c7ff872103","pull_request":90}] and
+                [e["url"] for e in m["evidence"]]==["https://github.com/SemperSupra/qemu-cre/actions/runs/51253067894","https://github.com/SemperSupra/qemu-cre/pull/90"])
     except (ValueError,TypeError,KeyError,AttributeError): return False
 raw=base.read_text(); original=json.loads(raw)
 cases=[("candidate",raw,True,True)]
