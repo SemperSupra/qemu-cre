@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 SOURCE = Path(__file__).with_name("group.py").resolve()
 def baseline(cell):
-    r = dict(result="PASS", guest_fixture_exit=0, hardware_qualified=False)
+    r = dict(cell="no-cursor" if cell == "2d" else "virgl", result="PASS", guest_fixture_exit=0, hardware_qualified=False)
     if cell == "2d":
         r.update(guest_cmdline="quiet vt.global_cursor_default=0", frames=[
             dict(file=f"screen-{i}.ppm", width=1280, height=800, checked_pixels=1024000,
@@ -79,3 +79,4 @@ for block in (1,2):
         if got!=expected: raise SystemExit(f"block {block} {case}: {got} != {expected}")
         rows.append(dict(block=block,case=case,result=got))
 print(json.dumps(dict(scope="synthetic receipt shape only",cases=rows), sort_keys=True))
+
