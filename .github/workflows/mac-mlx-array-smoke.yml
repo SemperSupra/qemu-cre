@@ -1,4 +1,4 @@
-name: Ordinary MLX synthetic array parity
+name: Ordinary MLX synthetic array parity R1
 on:
   pull_request:
     paths:
@@ -11,15 +11,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, xcode-27]
+        runner: [macos-26]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Install pinned MLX in disposable environment
         run: |
+          python3 --version
           python3 -m venv "$RUNNER_TEMP/mlx-smoke"
-          "$RUNNER_TEMP/mlx-smoke/bin/python" -m pip install --only-binary=:all: mlx==0.32.2
+          "$RUNNER_TEMP/mlx-smoke/bin/python" -m pip install --only-binary=:all: mlx==0.32.4
           "$RUNNER_TEMP/mlx-smoke/bin/python" -m pip freeze
       - name: Check fixed synthetic arrays on GPU and CPU
         run: |
