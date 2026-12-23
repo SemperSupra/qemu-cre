@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original bounded model corrections against exact public QEMU v8.2.2 blobs."""
+"""Original bounded model corrections against exact public QEMU 11.2.0-rc2 blobs."""
 import argparse,subprocess
 from pathlib import Path
 p=argparse.ArgumentParser();p.add_argument("source");p.add_argument("cell");a=p.parse_args()
@@ -9,9 +9,9 @@ def need(x,m):
 def replace_once(s,old,new):
     need(s.count(old)==1,"source anchor not unique");return s.replace(old,new,1)
 if a.cell.startswith("timer"):
-    rel="hw/timer/bcm2835_systmr.c"; expected="67669a57ff351d61f10c068c8c4a871c80769323"
+    rel="hw/timer/bcm2835_systmr.c"; expected="06a919b1f8b07c3175eef0625799019c176b741f"
 else:
-    rel="hw/display/virtio-gpu.c";expected="b016d3bac85c27ccbfb64241d6d9e5f319957401"
+    rel="hw/display/virtio-gpu.c";expected="d248e50abcb60cd10ae4797b82e9bc66a1083141"
 f=root/rel
 need(subprocess.check_output(["git","hash-object",str(f)],text=True).strip()==expected,"unexpected source blob")
 s=f.read_text()

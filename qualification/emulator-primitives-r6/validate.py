@@ -13,7 +13,7 @@ def load(path,variant):
     check(d["source_sha256"]==sha(Path(__file__).with_name("probe.py").read_bytes()),"source")
     return d["cell"],d["subject"]
 def identity(s):
-    check(s["retired"] is True and len(s["binary_sha256"])==64 and s["version"]["qemu"]=={"major":8,"minor":2,"micro":2},"native version/retirement")
+    check(s["retired"] is True and len(s["binary_sha256"])==64 and s["version"]["qemu"]=={"major":11,"minor":1,"micro":92},"native version/retirement")
 def frame(f,expected,label):
     check(f["width"]==16 and f["height"]==16,"frame shape "+label)
     check(f["rgb_hex"]==expected.hex() and f["rgb_sha256"]==sha(expected),"whole frame "+label)
