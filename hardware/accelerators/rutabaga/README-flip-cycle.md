@@ -1,0 +1,3 @@
+# Ordinary ARM64 DRM page-flip completion
+
+A separate standard public Actions matrix for Linux DRM/KMS generic VirtIO GPU and Rutabaga. For each of two advertised modes, allocate four ordinary dumb buffers, set CRTC on first, perform three ordinary DRM page-flips with completion events, validate returned token/type/length/CRTC, capture full frame, disable display and retire all four buffers. One event per submitted flip, ordered receipt and exact image required. No Android, proprietary guest image, hardware-acceleration, throughput or target-specific claim. QMP and guest logs, full PPMs, device trace and build identities retained for independent verification. Missing or unsupported event is a scoped negative, never filled with synthetic success.
