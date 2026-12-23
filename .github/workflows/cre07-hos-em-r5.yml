@@ -1,0 +1,54 @@
+name: CRE-07 HOS EM-R5 pinned receipt consumer
+on:
+  push:
+    branches: [rdte/hos-em-r5-20261223]
+    paths:
+      - qualification/hos-em-r5/**
+      - .github/workflows/cre07-hos-em-r5.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  consumer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [plain, rutabaga]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch digest-pinned public receipt (not runtime executable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/17628446583/zip" >producer.zip
+          echo '9ff3e83bca11810b8b388e15bd50cb7f26fc6d50c8c7a76cd1f006eb6c8050f5  producer.zip' | sha256sum --check
+      - name: Execute consumer and independent receipt oracle
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          d=qualification/hos-em-r5
+          git rev-parse HEAD >evidence/head.txt
+          sha256sum "$d/qual.py" "$d/validate.py" >evidence/source.sha256
+          python3 "$d/qual.py" producer.zip "$BACKEND" --out evidence/receipt.json
+          python3 -O "$d/qual.py" producer.zip "$BACKEND" --out evidence/optimized.json
+          cmp evidence/receipt.json evidence/optimized.json
+          python3 "$d/validate.py" producer.zip "$BACKEND" evidence/receipt.json >evidence/verify.json
+          python3 -O "$d/validate.py" producer.zip "$BACKEND" evidence/optimized.json | cmp - evidence/verify.json
+          cp producer.zip rejected.zip
+          printf X | dd of=rejected.zip bs=1 count=1 conv=notrunc status=none
+          if python3 "$d/qual.py" rejected.zip "$BACKEND" --out rejected.json 2>evidence/negative.log; then exit 1;fi
+          grep -F 'ValueError: producer archive' evidence/negative.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hos-em-r5-${{ matrix.backend }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
