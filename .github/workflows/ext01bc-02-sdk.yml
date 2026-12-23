@@ -1,0 +1,177 @@
+name: Virtual hardware provider qualification
+on:
+  push:
+    branches: ['rdte/ext01bc-02-sdk']
+    paths: ['.github/workflows/ext01bc-02-sdk.yml']
+permissions:
+  contents: read
+jobs:
+  guest:
+    name: EXT-01B stock VirtIO guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Boot synthetic Linux guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils busybox-static cpio zstd
+          qemu-system-x86_64 --version
+          qemu-storage-daemon --version
+          d="$(mktemp -d)"
+          pid=
+          trap 'if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf "$d"' EXIT
+          kernel="$(uname -r)"
+          echo "Guest kernel candidate: $kernel"
+          sudo cp "/boot/vmlinuz-$kernel" "$d/kernel"
+          sudo chown "$(id -u):$(id -g)" "$d/kernel"
+          root="$d/root"
+          mkdir -p "$root"/{bin,dev,proc,sys,modules}
+          cp /bin/busybox "$root/bin/busybox"
+          ln -s busybox "$root/bin/sh"
+          { modprobe --show-depends virtio_pci; modprobe --show-depends virtio_blk; } | awk '$1=="insmod" && !seen[$2]++ {print $2}' > "$d/modules"
+          : > "$root/modules/load"
+          i=0
+          while IFS= read -r module; do
+            i=$((i+1))
+            dst="$root/modules/$i.ko"
+            case "$module" in
+              *.zst) zstd -q -d "$module" -o "$dst";;
+              *.xz) xz -dc "$module" > "$dst";;
+              *.gz) gzip -dc "$module" > "$dst";;
+              *) cp "$module" "$dst";;
+            esac
+            echo "/bin/busybox insmod /modules/$i.ko || exit 1" >> "$root/modules/load"
+          done < "$d/modules"
+          cat > "$root/init" <<'GUEST'
+          #!/bin/sh
+          b=/bin/busybox
+          fail() { echo CRE_EXT01B_FAIL; "$b" reboot -f; }
+          "$b" mount -t proc proc /proc || fail
+          "$b" mount -t sysfs sys /sys || fail
+          "$b" mount -t devtmpfs dev /dev || fail
+          /bin/sh /modules/load || fail
+          i=0
+          while [ ! -b /dev/vda ] && [ "$i" -lt 30 ]; do "$b" sleep 1; i=$((i+1)); done
+          [ -b /dev/vda ] || fail
+          "$b" dd if=/dev/zero bs=4096 count=1 | "$b" tr '\000' '\132' > /expected || fail
+          [ "$("$b" wc -c </expected)" -eq 4096 ] || fail
+          "$b" dd if=/expected of=/dev/vda bs=4096 count=1 || fail
+          "$b" sync || fail
+          "$b" dd if=/dev/vda of=/observed bs=4096 count=1 || fail
+          "$b" cmp /expected /observed || fail
+          echo CRE_EXT01B_GUEST_PASS
+          "$b" reboot -f
+          GUEST
+          chmod +x "$root/init"
+          (cd "$root"; find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1) > "$d/initrd"
+          openssl rand -hex 32 > "$d/key"
+          secret="secret,id=key,file=$d/key"
+          qemu-img create --object "$secret" -f luks -o key-secret=key "$d/disk" 8M
+          qemu-storage-daemon --object "$secret" --blockdev "driver=file,node-name=storage,filename=$d/disk" --blockdev "driver=luks,node-name=crypt,file=storage,key-secret=key" --nbd-server "addr.type=unix,addr.path=$d/nbd.sock" --export 'type=nbd,id=exp,node-name=crypt,name=fixture,writable=on' &
+          pid=$!
+          for i in {1..100}; do [[ -S "$d/nbd.sock" ]] && break; kill -0 "$pid"; sleep .1; done
+          [[ -S "$d/nbd.sock" ]]
+          nbd="driver=nbd,server.type=unix,server.path=$d/nbd.sock,export=fixture"
+          timeout 150 qemu-system-x86_64 -machine q35,accel=tcg -cpu max -m 768 -no-reboot -display none -serial stdio -monitor none -nodefaults -kernel "$d/kernel" -initrd "$d/initrd" -append 'console=ttyS0 rdinit=/init panic=1' -blockdev "$nbd,node-name=disk" -device virtio-blk-pci,drive=disk | tee "$d/guest.log"
+          grep -q '^CRE_EXT01B_GUEST_PASS' "$d/guest.log"
+          ! grep -q 'CRE_EXT01B_FAIL' "$d/guest.log"
+          qemu-io --image-opts -c 'read -P 0x5a 0 4096' "$nbd"
+          kill "$pid"; wait "$pid" || true; pid=
+          qemu-io --object "$secret" --image-opts -c 'read -P 0x5a 0 4096' "driver=luks,file.driver=file,file.filename=$d/disk,key-secret=key"
+          echo CRE_EXT01B_HOST_PASS
+  lifecycle:
+    name: EXT-01C lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Retire and reopen independent provider
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-common
+          qemu-storage-daemon --version
+          d="$(mktemp -d)"
+          pid=
+          trap 'if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf "$d"' EXIT
+          openssl rand -hex 32 > "$d/key"
+          openssl rand -hex 32 > "$d/wrong"
+          secret="secret,id=key,file=$d/key"
+          qemu-img create --object "$secret" -f luks -o key-secret=key "$d/disk" 8M
+          nbd="driver=nbd,server.type=unix,server.path=$d/nbd.sock,export=fixture"
+          start() {
+            qemu-storage-daemon --object "$secret" --blockdev "driver=file,node-name=storage,filename=$d/disk" --blockdev "driver=luks,node-name=crypt,file=storage,key-secret=key" --nbd-server "addr.type=unix,addr.path=$d/nbd.sock" --export 'type=nbd,id=exp,node-name=crypt,name=fixture,writable=on' &
+            pid=$!
+            for i in {1..100}; do [[ -S "$d/nbd.sock" ]] && break; kill -0 "$pid"; sleep .1; done
+            [[ -S "$d/nbd.sock" ]]
+          }
+          stop() { kill "$pid"; wait "$pid" || true; pid=; [[ ! -S "$d/nbd.sock" ]] || rm "$d/nbd.sock"; }
+          start
+          qemu-io --image-opts -c 'write -P 0x6a 0 4096' -c flush "$nbd"
+          stop
+          if timeout 5 qemu-io --image-opts -c 'read 0 4096' "$nbd"; then echo 'unexpected offline I/O success'; exit 1; else rc=$?; [[ "$rc" != 124 ]]; fi
+          start
+          qemu-io --image-opts -c 'read -P 0x6a 0 4096' -c 'write -P 0x7b 8192 4096' -c flush "$nbd"
+          stop
+          native="driver=luks,file.driver=file,file.filename=$d/disk,key-secret=key"
+          qemu-io --object "$secret" --image-opts -c 'read -P 0x6a 0 4096' -c 'read -P 0x7b 8192 4096' "$native"
+          if qemu-io --object "secret,id=key,file=$d/wrong" --image-opts -c 'read 0 4096' "$native" > "$d/wrong.log" 2>&1; then exit 1; fi
+          grep -Eiq 'passphrase|keyslot|password|key slot' "$d/wrong.log"
+          echo CRE_EXT01C_ORDERLY_RESTART_PASS
+  peripheral:
+    name: EXT-02 peripheral (${{ matrix.device }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [gpio, i2c]
+    steps:
+      - name: Stock inventory and synthetic upstream backend
+        shell: bash
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 pkg-config libgpiod-dev
+          qemu-system-x86_64 --version
+          qemu-system-x86_64 -device help > /tmp/cre-device-list
+          grep -F "vhost-user-$DEVICE-pci" /tmp/cre-device-list
+          src="$(mktemp -d)"
+          git clone --quiet https://github.com/rust-vmm/vhost-device.git "$src"
+          cd "$src"
+          git checkout --quiet --detach 8dd9fa6101ff182d94ff355de2a7514114db06ff
+          git rev-parse HEAD
+          rustc --version
+          if [[ "$DEVICE" == i2c ]]; then
+            cargo test --locked -p vhost-device-i2c test_i2c_transfer
+            cargo test --locked -p vhost-device-i2c test_smbus_transfer
+            echo CRE_EXT02_I2C_DUMMY_PASS
+          else
+            cargo test --locked -p vhost-device-gpio --features mock_gpio test_verify_gpio
+            cargo build --locked -p vhost-device-gpio --features mock_gpio
+            sock="$(mktemp -d)"
+            RUST_LOG=info target/debug/vhost-device-gpio -s "$sock/gpio" -c 1 -l s4 > "$sock/provider.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; cat "$sock/provider.log"; rm -rf "$sock"' EXIT
+            for i in {1..100}; do [[ -S "$sock/gpio0" ]] && break; kill -0 "$pid"; sleep .1; done
+            [[ -S "$sock/gpio0" ]]
+            printf '%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"query-pci"}' '{"execute":"quit"}' | timeout 30 qemu-system-x86_64 -machine q35,accel=tcg -m 256 -object memory-backend-memfd,id=mem,size=256M,share=on -numa node,memdev=mem -nodefaults -display none -monitor none -serial none -S -qmp stdio -chardev "socket,path=$sock/gpio0,id=gpio" -device vhost-user-gpio-pci,chardev=gpio,id=fixturegpio | tee "$sock/qmp.log"
+            grep -Eq '"qdev_id"[[:space:]]*:[[:space:]]*"fixturegpio"' "$sock/qmp.log"
+            echo CRE_EXT02_GPIO_REALIZE_PASS
+          fi
+  sdk:
+    name: Provider SDK unit contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          go version
+          cd sdk/virtualprovider
+          go test -v contract.go contract_test.go
