@@ -1,2 +1,5 @@
 # Stock graphics candidate offline consumer
 Use existing `crectl validate registry/capabilities`; the declaration points to frozen #90 reviewed-successor external stock software graphics evidence, not an accepted runtime. The bounded check executes the actual compiled crectl and a source/evidence-pin guard; known syntactic validator acceptance of syntactically valid wrong pin, missing evidence for candidate, or duplicate keys is deliberately not release acceptance. No generic registry logic changes, no runtime effects. C1 must be separately admitted before live integration.
+
+## Full declaration pin
+The reviewed declaration is bound by SHA-256 of deterministic JSON (sorted keys, compact separators, ASCII escapes); any semantic change anywhere, duplicate object key or trailing data is denied. Harmless formatting is allowed. The hosted check executes exact prior #89 pin functions extracted from the frozen source plus the real existing crectl on field-by-field changes, then tests the corrected pin. This is not signature, remote evidence verification, or live authorization.
