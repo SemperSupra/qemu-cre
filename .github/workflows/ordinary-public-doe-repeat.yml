@@ -1,0 +1,347 @@
+name: Independent blocked ordinary public DOE repeat
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ordinary-public-doe-repeat.yml'
+permissions:
+  contents: read
+jobs:
+  generic-benchmark:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
+    timeout-minutes: 12
+    steps:
+      - name: Install ordinary public distribution test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 nasm
+      - name: Group stock QEMU measurements
+        shell: bash
+        env:
+          BLOCK: ${{ matrix.block }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/public-benchmark"
+          mkdir -p "$receipt"
+          cd "$receipt"
+          printf '%s\n' 'scope=stock QEMU public generic guest output timing; no crypto device' "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" "block=$BLOCK" > scope.txt
+          qemu-system-x86_64 --version > versions.txt
+          nasm -v >> versions.txt
+          uname -m >> versions.txt
+          cat > boot.asm <<'ASM'
+          bits 16
+          org 0x7c00
+          jmp 0x0000:entry
+          entry:
+            cli
+            xor ax,ax
+            mov ds,ax
+            mov es,ax
+            mov ss,ax
+            mov sp,0x7c00
+            sti
+            cld
+            mov [drive],dl
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,0x80
+            out dx,al
+            mov dx,0x3f8
+            mov al,1
+            out dx,al
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,3
+            out dx,al
+          %ifdef DISK
+            mov bx,0x8000
+            mov ax,0x0201
+            mov cx,2
+            xor dh,dh
+            mov dl,[drive]
+            int 0x13
+            jc fail
+            mov si,sector_text
+            mov di,0x8000
+            mov cx,sector_len
+            repe cmpsb
+            jne fail
+            mov si,disk_ok
+            jmp print
+          fail:
+            mov si,disk_fail
+            jmp print
+          %else
+            mov si,uart_ok
+          %endif
+          print:
+            lodsb
+            test al,al
+            jz done
+            mov bl,al
+          ready:
+            mov dx,0x3fd
+            in al,dx
+            test al,0x20
+            jz ready
+            mov dx,0x3f8
+            mov al,bl
+            out dx,al
+            jmp print
+          done:
+            cli
+            hlt
+            jmp done
+          drive db 0
+          uart_ok db "CRE-PUBLIC-UART-PASS",10,0
+          disk_ok db "CRE-PUBLIC-DISK-PASS",10,0
+          disk_fail db "CRE-PUBLIC-DISK-FAIL",10,0
+          sector_text db "CRE-PUBLIC-SECTOR-OK"
+          sector_len equ $-sector_text
+          times 510-($-$$) db 0
+          dw 0xaa55
+          ASM
+          nasm -f bin boot.asm -o uart.bin
+          nasm -f bin -DDISK=1 boot.asm -o disk.bin
+          cat > benchmark.py <<'PY'
+          import json, pathlib, select, subprocess, time, os, random
+          p=pathlib.Path('.')
+          for probe in ('uart','disk'):
+              boot=(p/(probe+'.bin')).read_bytes()
+              assert len(boot)==512 and boot[-2:]==b'\x55\xaa'
+              image=(boot+b'CRE-PUBLIC-SECTOR-OK'.ljust(512,b'\0')).ljust(1440*1024,b'\0')
+              (p/(probe+'.img')).write_bytes(image)
+          samples=[]
+          block=int(os.environ['BLOCK'])
+          rng=random.Random(2026122600+block)
+          order=[0]*6+[1]*6
+          rng.shuffle(order)
+          schedule=[rng.randrange(2)]+order
+          (p/'schedule.json').write_text(json.dumps(schedule)+'\n')
+          for index,first in enumerate(schedule):
+              for probe in (('uart','disk') if first==0 else ('disk','uart')):
+                  expected=('CRE-PUBLIC-'+probe.upper()+'-PASS').encode()
+                  args=['qemu-system-x86_64','-machine','pc,accel=tcg','-m','32M','-display','none','-monitor','none','-serial','stdio','-drive',f'file={probe}.img,if=floppy,format=raw,readonly=on','-boot','a','-net','none','-no-reboot','-no-shutdown']
+                  begin=time.monotonic_ns()
+                  with (p/f'{probe}-{index}.stderr').open('wb') as err:
+                      proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=err)
+                      try:
+                          deadline=time.monotonic()+15
+                          data=b''
+                          witness=None
+                          while time.monotonic()<deadline:
+                              ready,_,_=select.select([proc.stdout],[],[],max(0,deadline-time.monotonic()))
+                              if not ready: break
+                              part=proc.stdout.read1(256)
+                              if not part: break
+                              data+=part
+                              if expected+b'\n' in data:
+                                  witness=time.monotonic_ns()
+                                  break
+                      finally:
+                          if proc.poll() is None: proc.terminate()
+                          try: proc.wait(timeout=3)
+                          except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+                  (p/f'{probe}-{index}.serial').write_bytes(data)
+                  assert witness is not None and data.splitlines()==[expected], (probe,index,data)
+                  samples.append({'probe':probe,'iteration':index,'warmup':index==0,'elapsed_ns':witness-begin,'marker':expected.decode(),'process_returncode':proc.returncode})
+                  (p/'samples.json').write_text(json.dumps(samples,indent=2)+'\n')
+          print('PASS: 26 public guest output witnesses, 24 measured timings')
+          PY
+          python3 benchmark.py
+      - name: Record host census (outside measured interval)
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-benchmark"
+          lscpu | grep -E '^(Architecture|Model name|CPU\(s\)|Flags|Features):' > host.txt
+          cat /etc/os-release >> host.txt
+          { uname -smr; printf 'logical_processors='; nproc; grep '^Cpus_allowed_list:' /proc/self/status || true; printf 'virt_indicator='; systemd-detect-virt || true; for f in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max; do if test -r "$f"; then printf '%s=' "$f"; cat "$f"; else printf '%s=unavailable\n' "$f"; fi; done; } > venue-census.txt
+      - name: Hash available public benchmark receipts
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-benchmark"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: repeat-qemu-${{ matrix.block }}
+          path: ${{ runner.temp }}/public-benchmark/
+          retention-days: 7
+          if-no-files-found: error
+  fixed-numeric-metal:
+    runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
+    timeout-minutes: 12
+    steps:
+      - name: Randomized blocked ordinary public CPU and Metal array addition
+        shell: bash
+        env:
+          BLOCK: ${{ matrix.block }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/fixed-metal"
+          mkdir -p "$receipt"
+          cd "$receipt"
+          printf '%s\n' 'scope=fixed ordinary public numeric Metal and CPU comparison; no guest or physical GPU claim' "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" "block=$BLOCK" > scope.txt
+          uname -m > versions.txt
+          sw_vers >> versions.txt
+          swift --version >> versions.txt
+          sysctl -n machdep.cpu.brand_string >> versions.txt
+          { uname -smr; sysctl hw.logicalcpu hw.physicalcpu hw.memsize kern.osrelease || true; } > venue-census.txt
+          python3 - <<'PY'
+          import random,os,pathlib
+          sizes=[128,4096,65536,262144,1048576]
+          rng=random.Random(2026122500+int(os.environ['BLOCK']))
+          order={}
+          for n in sizes:
+              a=[0]*6+[1]*6; rng.shuffle(a); order[n]=a
+          rows=[]
+          for trial in range(13):
+              ns=sizes.copy(); rng.shuffle(ns)
+              for n in ns:
+                  first=rng.randrange(2) if trial==0 else order[n][trial-1]
+                  rows.append(f'{trial}|{n}|{first}')
+          pathlib.Path('schedule.txt').write_text('\n'.join(rows)+'\n')
+          PY
+          cat > Sample.swift <<'SWIFT'
+          import Foundation
+          import Metal
+          import Dispatch
+          let sizes=[128,4096,65536,262144,1048576]
+          guard let device=MTLCreateSystemDefaultDevice(), let queue=device.makeCommandQueue() else {
+              print("BLOCKED: Metal device or queue unavailable"); exit(2)
+          }
+          print("device=\(device.name)")
+          let shader="""
+          #include <metal_stdlib>
+          using namespace metal;
+          kernel void add_public(device const uint* a [[buffer(0)]], device const uint* b [[buffer(1)]], device uint* c [[buffer(2)]], constant uint& n [[buffer(3)]], uint gid [[thread_position_in_grid]]) {
+              if (gid<n) c[gid]=a[gid]+b[gid];
+          }
+          """
+          let library=try device.makeLibrary(source:shader,options:nil)
+          guard let fn=library.makeFunction(name:"add_public") else { exit(3) }
+          let pipeline=try device.makeComputePipelineState(function:fn)
+          struct PublicArrays {
+              let a:MTLBuffer
+              let b:MTLBuffer
+              let c:MTLBuffer
+          }
+          var arrays=[Int:PublicArrays]()
+          for n in sizes {
+              let bytes=n*MemoryLayout<UInt32>.stride
+              guard let a=device.makeBuffer(length:bytes,options:.storageModeShared),
+                    let b=device.makeBuffer(length:bytes,options:.storageModeShared),
+                    let c=device.makeBuffer(length:bytes,options:.storageModeShared) else { exit(4) }
+              let x=a.contents().bindMemory(to:UInt32.self,capacity:n)
+              let y=b.contents().bindMemory(to:UInt32.self,capacity:n)
+              for i in 0..<n { x[i]=UInt32(i%1000); y[i]=UInt32((3*i+7)%1000) }
+              arrays[n]=PublicArrays(a:a,b:b,c:c)
+          }
+          let schedule=try String(contentsOfFile:"schedule.txt",encoding:.utf8)
+          for line in schedule.split(separator:"\n") {
+              let fields=line.split(separator:"|").compactMap{Int($0)}
+              guard fields.count==3,let buf=arrays[fields[1]] else { exit(9) }
+              let trial=fields[0],n=fields[1],first=fields[2]
+              let a=buf.a,b=buf.b,c=buf.c
+              let x=a.contents().bindMemory(to:UInt32.self,capacity:n)
+              let y=b.contents().bindMemory(to:UInt32.self,capacity:n)
+              let z=c.contents().bindMemory(to:UInt32.self,capacity:n)
+              for slot in 0..<2 {
+                  let metal=(first+slot)%2==1
+                  for i in 0..<n { z[i]=UInt32.max }
+                  let start=DispatchTime.now().uptimeNanoseconds
+                  var submitted:UInt64=start
+                  if metal {
+                      guard let cmd=queue.makeCommandBuffer(),let enc=cmd.makeComputeCommandEncoder() else { exit(5) }
+                      enc.setComputePipelineState(pipeline)
+                      enc.setBuffer(a,offset:0,index:0)
+                      enc.setBuffer(b,offset:0,index:1)
+                      enc.setBuffer(c,offset:0,index:2)
+                      var count=UInt32(n)
+                      enc.setBytes(&count,length:MemoryLayout<UInt32>.stride,index:3)
+                      let width=min(128,pipeline.maxTotalThreadsPerThreadgroup)
+                      enc.dispatchThreadgroups(MTLSize(width:(n+width-1)/width,height:1,depth:1),threadsPerThreadgroup:MTLSize(width:width,height:1,depth:1))
+                      enc.endEncoding();cmd.commit()
+                      submitted=DispatchTime.now().uptimeNanoseconds
+                      cmd.waitUntilCompleted()
+                      guard cmd.status == .completed else { print("FAIL: Metal completion"); exit(6) }
+                  } else {
+                      for i in 0..<n { z[i]=x[i]+y[i] }
+                  }
+                  let end=DispatchTime.now().uptimeNanoseconds
+                  var sum:UInt64=0
+                  for i in 0..<n {
+                      guard z[i]==UInt32(i%1000+(3*i+7)%1000) else { print("FAIL: result mismatch"); exit(7) }
+                      sum+=UInt64(z[i])
+                  }
+                  guard end>start,submitted>=start,submitted<=end else { exit(8) }
+                  let mode=metal ? "metal" : "cpu"
+                  print("\(n)|\(trial)|\(mode)|\(end-start)|\(sum)|\(submitted-start)|\(end-submitted)")
+                  if trial==0 {
+                      let data=Data(bytes:z,count:n*MemoryLayout<UInt32>.stride)
+                      try data.write(to:URL(fileURLWithPath:"\(mode)-\(n).bin"))
+                  }
+              }
+          }
+          SWIFT
+          swiftc -O Sample.swift -o sample
+          set +e
+          ./sample > results.txt 2> stderr.txt
+          rc=$?
+          set -e
+          echo "exit=$rc" > process.txt
+          rm sample
+          cat results.txt
+          test "$rc" -eq 0
+          python3 - <<'PY'
+          import pathlib,struct,statistics,collections
+          p=pathlib.Path('.')
+          lines=p.joinpath('results.txt').read_text().splitlines()
+          assert lines[0].startswith('device=') and len(lines)==131
+          schedule=[tuple(map(int,l.split('|'))) for l in p.joinpath('schedule.txt').read_text().splitlines()]
+          sizes=[128,4096,65536,262144,1048576]
+          assert len(schedule)==65
+          assert collections.Counter((t,n) for t,n,f in schedule)==collections.Counter((t,n) for t in range(13) for n in sizes)
+          rows=[l.split('|') for l in lines[1:]]
+          sums={}
+          for n in sizes:
+              expect=[i%1000+(3*i+7)%1000 for i in range(n)]
+              sums[n]=sum(expect)
+              expected=struct.pack('<'+'I'*n,*expect)
+              for mode in ('cpu','metal'):
+                  assert p.joinpath(f'{mode}-{n}.bin').read_bytes()==expected
+              assert sum(f for t,k,f in schedule if t and k==n)==6
+          for i,(trial,n,first) in enumerate(schedule):
+              for slot in range(2):
+                  r=rows[2*i+slot];mode='metal' if (first+slot)%2 else 'cpu'
+                  assert r[:3]==[str(n),str(trial),mode] and int(r[3])>0 and int(r[4])==sums[n]
+                  assert int(r[5])>=0 and int(r[6])>=0 and int(r[3])==int(r[5])+int(r[6])
+          print('PASS: 65 paired trials, five sizes, balanced order, exact public outputs')
+          PY
+      - name: Hash available numerical comparison receipts
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/fixed-metal"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -exec shasum -a 256 {} + > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: repeat-metal-${{ matrix.block }}
+          path: ${{ runner.temp }}/fixed-metal/
+          retention-days: 7
+          if-no-files-found: error
