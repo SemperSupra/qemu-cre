@@ -1,0 +1,30 @@
+name: Ordinary Mesa process-affinity diagnostic RE-AFF-01
+on:
+  pull_request:
+    paths:
+      - qualification/batch-alloc-09/**
+      - .github/workflows/batch-alloc-09.yml
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        block: [1, 2]
+        stratum: [x86, arm]
+        include:
+          - {stratum: x86, runner: ubuntu-24.04}
+          - {stratum: arm, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: python3 qualification/batch-alloc-09/group.py --block ${{ matrix.block }} --stratum ${{ matrix.stratum }} --out "$RUNNER_TEMP/batch-alloc-09"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: re-aff-${{ matrix.stratum }}-block-${{ matrix.block }}
+          path: ${{ runner.temp }}/batch-alloc-09
+          retention-days: 7
