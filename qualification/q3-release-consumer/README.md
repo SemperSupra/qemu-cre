@@ -1,0 +1,2 @@
+# Stock graphics candidate offline consumer
+Use existing `crectl validate registry/capabilities`; the declaration points to frozen #85 external stock software graphics evidence and review, not an accepted runtime. The bounded check executes the actual compiled crectl and a source/evidence-pin guard; known syntactic validator acceptance of syntactically valid wrong pin, missing evidence for candidate, or duplicate keys is deliberately not release acceptance. No generic registry logic changes, no runtime effects. C1 must be separately admitted before live integration.
