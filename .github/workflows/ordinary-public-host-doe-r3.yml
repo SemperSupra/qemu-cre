@@ -1,0 +1,179 @@
+name: Ordinary stock public host DOE frozen holdout
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ordinary-public-host-doe-r3.yml'
+permissions:
+  contents: read
+jobs:
+  generic-benchmark:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
+    timeout-minutes: 12
+    steps:
+      - name: Install ordinary public distribution test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 nasm
+      - name: Group stock QEMU measurements
+        shell: bash
+        env:
+          BLOCK: ${{ matrix.block }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/public-benchmark"
+          mkdir -p "$receipt"
+          cd "$receipt"
+          printf '%s\n' 'scope=stock QEMU public generic guest output timing; no crypto device' "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" "block=$BLOCK" > scope.txt
+          qemu-system-x86_64 --version > versions.txt
+          nasm -v >> versions.txt
+          uname -m >> versions.txt
+          cat > boot.asm <<'ASM'
+          bits 16
+          org 0x7c00
+          jmp 0x0000:entry
+          entry:
+            cli
+            xor ax,ax
+            mov ds,ax
+            mov es,ax
+            mov ss,ax
+            mov sp,0x7c00
+            sti
+            cld
+            mov [drive],dl
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,0x80
+            out dx,al
+            mov dx,0x3f8
+            mov al,1
+            out dx,al
+            mov dx,0x3f9
+            xor al,al
+            out dx,al
+            mov dx,0x3fb
+            mov al,3
+            out dx,al
+          %ifdef DISK
+            mov bx,0x8000
+            mov ax,0x0201
+            mov cx,2
+            xor dh,dh
+            mov dl,[drive]
+            int 0x13
+            jc fail
+            mov si,sector_text
+            mov di,0x8000
+            mov cx,sector_len
+            repe cmpsb
+            jne fail
+            mov si,disk_ok
+            jmp print
+          fail:
+            mov si,disk_fail
+            jmp print
+          %else
+            mov si,uart_ok
+          %endif
+          print:
+            lodsb
+            test al,al
+            jz done
+            mov bl,al
+          ready:
+            mov dx,0x3fd
+            in al,dx
+            test al,0x20
+            jz ready
+            mov dx,0x3f8
+            mov al,bl
+            out dx,al
+            jmp print
+          done:
+            cli
+            hlt
+            jmp done
+          drive db 0
+          uart_ok db "CRE-PUBLIC-UART-PASS",10,0
+          disk_ok db "CRE-PUBLIC-DISK-PASS",10,0
+          disk_fail db "CRE-PUBLIC-DISK-FAIL",10,0
+          sector_text db "CRE-PUBLIC-SECTOR-OK"
+          sector_len equ $-sector_text
+          times 510-($-$$) db 0
+          dw 0xaa55
+          ASM
+          nasm -f bin boot.asm -o uart.bin
+          nasm -f bin -DDISK=1 boot.asm -o disk.bin
+          cat > benchmark.py <<'PY'
+          import json, pathlib, select, subprocess, time, os, random
+          p=pathlib.Path('.')
+          for probe in ('uart','disk'):
+              boot=(p/(probe+'.bin')).read_bytes()
+              assert len(boot)==512 and boot[-2:]==b'\x55\xaa'
+              image=(boot+b'CRE-PUBLIC-SECTOR-OK'.ljust(512,b'\0')).ljust(1440*1024,b'\0')
+              (p/(probe+'.img')).write_bytes(image)
+          samples=[]
+          block=int(os.environ['BLOCK'])
+          rng=random.Random(2026122800+block)
+          order=[0]*6+[1]*6
+          rng.shuffle(order)
+          schedule=[rng.randrange(2)]+order
+          (p/'schedule.json').write_text(json.dumps(schedule)+'\n')
+          for index,first in enumerate(schedule):
+              for probe in (('uart','disk') if first==0 else ('disk','uart')):
+                  expected=('CRE-PUBLIC-'+probe.upper()+'-PASS').encode()
+                  args=['qemu-system-x86_64','-machine','pc,accel=tcg','-m','32M','-display','none','-monitor','none','-serial','stdio','-drive',f'file={probe}.img,if=floppy,format=raw,readonly=on','-boot','a','-net','none','-no-reboot','-no-shutdown']
+                  begin=time.monotonic_ns()
+                  with (p/f'{probe}-{index}.stderr').open('wb') as err:
+                      proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=err)
+                      try:
+                          deadline=time.monotonic()+15
+                          data=b''
+                          witness=None
+                          while time.monotonic()<deadline:
+                              ready,_,_=select.select([proc.stdout],[],[],max(0,deadline-time.monotonic()))
+                              if not ready: break
+                              part=proc.stdout.read1(256)
+                              if not part: break
+                              data+=part
+                              if expected+b'\n' in data:
+                                  witness=time.monotonic_ns()
+                                  break
+                      finally:
+                          if proc.poll() is None: proc.terminate()
+                          try: proc.wait(timeout=3)
+                          except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+                  (p/f'{probe}-{index}.serial').write_bytes(data)
+                  assert witness is not None and data.splitlines()==[expected], (probe,index,data)
+                  samples.append({'probe':probe,'iteration':index,'warmup':index==0,'elapsed_ns':witness-begin,'marker':expected.decode(),'process_returncode':proc.returncode})
+                  (p/'samples.json').write_text(json.dumps(samples,indent=2)+'\n')
+          print('PASS: 26 public guest output witnesses, 24 measured timings')
+          PY
+          python3 benchmark.py
+      - name: Record host census (outside measured interval)
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-benchmark"
+          lscpu | grep -E '^(Architecture|Model name|CPU\(s\)|Flags|Features):' > host.txt
+          cat /etc/os-release >> host.txt
+          { uname -smr; printf 'logical_processors='; nproc; grep '^Cpus_allowed_list:' /proc/self/status || true; printf 'virt_indicator='; systemd-detect-virt || true; for f in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max; do if test -r "$f"; then printf '%s=' "$f"; cat "$f"; else printf '%s=unavailable\n' "$f"; fi; done; } > venue-census.txt
+      - name: Hash available public benchmark receipts
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-benchmark"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: host-r3-qemu-${{ matrix.block }}
+          path: ${{ runner.temp }}/public-benchmark/
+          retention-days: 7
+          if-no-files-found: error
