@@ -13,7 +13,8 @@ def unique(pairs):
 def local_pin(raw):
     try:
         m=json.loads(raw,object_pairs_hook=unique)
-        return (m.get("id")=="cre.evidence.stock-virtual-graphics" and
+        return (isinstance(m,dict) and set(m)=={"schema","id","workstream","product","kind","interface","availability","qualification","classification","description","scope","sources","evidence"} and
+                m.get("id")=="cre.evidence.stock-virtual-graphics" and
                 m.get("availability")=="not-connected" and m.get("qualification")=="candidate" and
                 m.get("classification")=="public-synthetic" and
                 m.get("sources")==[{"repository":"SemperSupra/qemu-cre","commit":"483c9df1892aa9687dc552844b12f0adee076cff","pull_request":85}] and
