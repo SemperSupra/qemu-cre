@@ -1,0 +1,58 @@
+name: CRE R4 bounded QMP read-only native witness
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cre-qmp-observer.yml"
+      - "cmd/creqmp/**"
+      - "pkg/qmpobs/**"
+      - "qualification/qmp/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-protocol-and-negative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact owned public PR
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline Go protocol and malformed-peer negatives
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go test -count=1 -race ./pkg/qmpobs
+          go vet ./pkg/qmpobs ./cmd/creqmp
+
+  native-synthetic-qmp-host-witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact owned public PR
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install public stock QEMU host emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          qemu-system-x86_64 --version
+      - name: Host-owned QEMU x86 QMP observation and retirement
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash qualification/qmp/native_smoke.sh out/cre-qmp-r4
+      - name: Preserve original read-only observer/host witness or first failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cre-qmp-r4-native
+          path: out/cre-qmp-r4/
+          retention-days: 7
+          if-no-files-found: warn
