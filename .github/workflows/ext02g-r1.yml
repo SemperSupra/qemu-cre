@@ -1,0 +1,46 @@
+name: EXT-02G synthetic GPIO dependency repair
+on:
+  push:
+    branches: ['rdte/ext02g-r1']
+permissions:
+  contents: read
+jobs:
+  gpio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Build isolated v2 dependency and GPIO simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 build-essential pkg-config libclang-dev curl xz-utils
+          d="$(mktemp -d)"
+          pid=
+          trap 'if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; if [[ -f "$d/provider.log" ]]; then cat "$d/provider.log"; fi; rm -rf "$d"' EXIT
+          qemu-system-x86_64 --version
+          qemu-system-x86_64 -device help > "$d/devices"
+          grep -F vhost-user-gpio-pci "$d/devices"
+          curl --proto '=https' --fail --location --silent --show-error https://www.kernel.org/pub/software/libs/libgpiod/libgpiod-2.2.1.tar.xz -o "$d/libgpiod.tar.xz"
+          sha256sum "$d/libgpiod.tar.xz"
+          tar -xf "$d/libgpiod.tar.xz" -C "$d"
+          cd "$d/libgpiod-2.2.1"
+          ./configure --prefix="$d/install" --disable-tools
+          make -j2
+          make install
+          export PKG_CONFIG_PATH="$d/install/lib/pkgconfig"
+          export LD_LIBRARY_PATH="$d/install/lib"
+          pkg-config --modversion libgpiod
+          git clone --quiet https://github.com/rust-vmm/vhost-device.git "$d/backend"
+          cd "$d/backend"
+          git checkout --quiet --detach 8dd9fa6101ff182d94ff355de2a7514114db06ff
+          git rev-parse HEAD
+          cargo test --locked -p vhost-device-gpio --features mock_gpio test_verify_gpio
+          cargo build --locked -p vhost-device-gpio --features mock_gpio
+          RUST_LOG=info target/debug/vhost-device-gpio -s "$d/gpio" -c 1 -l s4 > "$d/provider.log" 2>&1 &
+          pid=$!
+          for i in {1..100}; do [[ -S "$d/gpio0" ]] && break; kill -0 "$pid"; sleep .1; done
+          [[ -S "$d/gpio0" ]]
+          printf '%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"query-pci"}' '{"execute":"quit"}' | timeout 30 qemu-system-x86_64 -machine q35,accel=tcg -m 256 -object memory-backend-memfd,id=mem,size=256M,share=on -numa node,memdev=mem -nodefaults -display none -monitor none -serial none -S -qmp stdio -chardev "socket,path=$d/gpio0,id=gpio" -device vhost-user-gpio-pci,chardev=gpio,id=fixturegpio | tee "$d/qmp.log"
+          grep -Eq '"qdev_id"[[:space:]]*:[[:space:]]*"fixturegpio"' "$d/qmp.log"
+          echo CRE_EXT02_GPIO_REALIZE_PASS
