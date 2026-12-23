@@ -18,7 +18,7 @@ class Native:
         binary=os.environ.get("EM_QEMU_BIN") or shutil.which("qemu-system-arm" if self.machine=="raspi2b" else "qemu-system-aarch64")
         need(binary,"QEMU package missing")
         self.binary_sha=sha(Path(binary).read_bytes())
-        self.proc=subprocess.Popen([binary,* (["-L",os.environ["EM_QEMU_BIOS"]] if "EM_QEMU_BIOS" in os.environ else []),"-machine",self.machine+",accel="+self.accel,"-S","-nodefaults","-display","none","-monitor","none","-serial","none","-qtest","unix:"+str(self.path/"test")+",server=on,wait=off","-qmp","unix:"+str(self.path/"qmp")+",server=on,wait=off",*self.extra],stdout=self.log,stderr=self.log)
+        self.proc=subprocess.Popen([binary,* (["-L",os.environ["EM_QEMU_BIOS"]] if "EM_QEMU_BIOS" in os.environ else []),"-machine",self.machine+",accel="+self.accel,*(["-S"] if self.accel=="tcg" else []),"-nodefaults","-display","none","-monitor","none","-serial","none","-qtest","unix:"+str(self.path/"test")+",server=on,wait=off","-qmp","unix:"+str(self.path/"qmp")+",server=on,wait=off",*self.extra],stdout=self.log,stderr=self.log)
         try:
             self.t=self.connect("test"); self.m=self.connect("qmp")
             need("QMP" in json.loads(self.m.readline()),"QMP greeting")
@@ -82,7 +82,7 @@ def timer(board):
     def run(parts,observe):
         with Native(board,"qtest",["-m","1G"]) as q:
             b=0x3f003000
-            start=q.r(b+4); q.w(b+0x10,(start+10)&0xffffffff); q.w(b+0x14,(start+20)&0xffffffff)
+            start=q.r(b+4); running=q.qmp("query-status")["running"]; q.w(b+0x10,(start+10)&0xffffffff); q.w(b+0x14,(start+20)&0xffffffff); compare_readback=[(q.r(b+0x10)-start)&0xffffffff,(q.r(b+0x14)-start)&0xffffffff]
             rows=[]; elapsed=0; oracle=TimeModel(); oracle.add(10,"a"); oracle.add(20,"b")
             for n in parts:
                 q.step(n*1000);elapsed+=n;oracle.advance(n);oracle=TimeModel.restore(oracle.save())
@@ -94,7 +94,7 @@ def timer(board):
             now=q.r(b+4); q.w(b+0x10,(now+10)&0xffffffff); q.step(4000)
             q.reset(); clear=q.r(b)&6
             q.step(12000); after=q.r(b)&6
-            result={"samples":rows,"ack":[ack1,ack2],"reset_clear":clear,"post_reset_old_deadline":after,"version":q.version,"binary_sha256":q.binary_sha}
+            result={"samples":rows,"ack":[ack1,ack2],"reset_clear":clear,"post_reset_old_deadline":after,"running":running,"compare_readback":compare_readback,"version":q.version,"binary_sha256":q.binary_sha}
         result["retired"]=q.retired;return result
     return {"board":board,"coarse":run([9,1,9,1],False),"fine":run([3,3,3,1,2,3,4,1],True)}
 

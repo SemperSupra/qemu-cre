@@ -15,6 +15,7 @@ if c.startswith("timer"):
     check(s["board"]==("raspi2b" if c.endswith("pi2") else "raspi3b"),"board")
     for mode,cuts in [("coarse",[9,10,19,20]),("fine",[3,6,9,10,12,15,19,20])]:
         x=s[mode];subject(x)
+        check(x["running"] is True and x["compare_readback"]==[10,20],"QTest runstate/compare registers")
         check(x["samples"]==[[t,t,(0 if t<10 else 2 if t<20 else 6),(0 if t<10 else 2 if t<20 else 6)] for t in cuts],"timer chronology "+mode)
         check(x["ack"]==[4,0] and x["reset_clear"]==0,"timer ack/reset")
         check(x["post_reset_old_deadline"] in (0,2),"unexpected reset epoch observation")
