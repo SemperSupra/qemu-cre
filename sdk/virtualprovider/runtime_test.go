@@ -91,7 +91,10 @@ func TestLocalNBD(t *testing.T) {
 					break
 				}
 				if !os.IsNotExist(e) || time.Now().After(until) {
-					t.Fatalf("provider socket: %v", e)
+					provider.Process.Kill()
+					provider.Wait()
+					waited = true
+					t.Fatalf("provider socket: %v (%s)", e, diag.String())
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
