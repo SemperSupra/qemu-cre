@@ -1,0 +1,47 @@
+name: CRE-07 ARM64 graphics contexts
+on:
+  push:
+    branches: [rdte/cre07-rutabaga-context-1222]
+    paths:
+      - 'hardware/accelerators/rutabaga/context.inc'
+      - 'hardware/accelerators/rutabaga/run.sh'
+      - 'hardware/accelerators/rutabaga/check.py'
+permissions:
+  contents: read
+jobs:
+  contexts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          bash hardware/accelerators/rutabaga/run.sh 2>&1 | tee out/log
+          grep '^PRIME 8 OK' out/android.serial
+          grep '^PRIME 9 OK' out/android.serial
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contexts
+          path: out/
+          retention-days: 7
+  pixels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          ( sudo apt-get update -qq && sudo apt-get install -y libegl-dev libgles-dev libgl1-mesa-dri && cc hardware/accelerators/rutabaga/pixels.c -lEGL -lGLESv2 -o /tmp/pixels && EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 /tmp/pixels ) 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pixels
+          path: out/
+          retention-days: 7

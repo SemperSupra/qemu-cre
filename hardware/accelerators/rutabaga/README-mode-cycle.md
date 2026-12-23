@@ -1,0 +1,5 @@
+# Generic ARM64 display mode cycle
+
+Isolated experiment, standard hosted Ubuntu, generic open Linux/DRM/KMS guest only. Two independently scheduled backend jobs (`plain`, `rutabaga`), plus independent oracle controls. Each test boot requires two advertised ordinary display modes of different dimensions, eight alternating epochs, two distinct full-frame patterns per epoch, successful disable and retirement, and clean exit. Record pitch and size per frame; require at least two observed pitches. The observer retains all expected frames, raw guest serial, device trace, QMP request/reply records and build receipt. Pixel oracle requires every RGB pixel exact. No physical GPU, Android allocator, performance, continuous scanout or target fidelity claim. Separate builds may differ; compare receipts before drawing any backend attribution.
+
+Run `python3 -B -m unittest -v test_mode_cycle` in this directory for data controls. Run the workflow only on eligible free-tier public hosted machines; no credentials, private images or target material. Retain failures separately; missing second advertised mode means an unqualified fixture, not automatically a device failure.

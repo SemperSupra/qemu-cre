@@ -1,0 +1,34 @@
+name: ARM64 firststage
+on:
+  push:
+    branches: [rdte/cre07-rutabaga-context-1222]
+    paths: ['hardware/accelerators/rutabaga/firststage.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [cortex-a57, max]
+        cores: [2]
+    env:
+      cpu: ${{ matrix.cpu }}
+      cores: ${{ matrix.cores }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          bash hardware/accelerators/rutabaga/firststage.sh 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: firststage-${{ matrix.cpu }}-${{ matrix.cores }}
+          path: out/
+          retention-days: 7
