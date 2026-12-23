@@ -1,0 +1,48 @@
+name: Public release checksum reference
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/public-release-checksum-reference.yml'
+permissions: {}
+jobs:
+  archive-sha256:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify published release archive digest (no installation or execution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p receipt
+          asset='ghidra_12.2_PUBLIC_20261016.zip'
+          url='https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip'
+          expected='2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67'
+          {
+            printf 'asset=%s\nurl=%s\nexpected_sha256=%s\n' "$asset" "$url" "$expected"
+            printf 'runner_os=%s\nhead_sha=%s\nrun_id=%s\n' "$RUNNER_OS" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            printf 'scope=sha256_only_no_extract_no_install_no_execute\n'
+          } > receipt/result.txt
+          rc=0
+          curl --fail --silent --show-error --location --proto '=https' --max-time 300 --max-filesize 1500000000 --output "$RUNNER_TEMP/$asset" "$url" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'download_exit=%s\nresult=DOWNLOAD_FAILED\n' "$rc" >> receipt/result.txt
+            exit 1
+          fi
+          actual="$(sha256sum "$RUNNER_TEMP/$asset" | cut -d ' ' -f1)"
+          bytes="$(stat -c '%s' "$RUNNER_TEMP/$asset")"
+          printf 'download_exit=0\nactual_sha256=%s\nbytes=%s\n' "$actual" "$bytes" >> receipt/result.txt
+          rm -f "$RUNNER_TEMP/$asset"
+          if [ "$actual" != "$expected" ]; then
+            printf 'result=DIGEST_MISMATCH\n' >> receipt/result.txt
+            exit 1
+          fi
+          printf 'result=MATCH\n' >> receipt/result.txt
+          cat receipt/result.txt
+      - name: Preserve checksum receipt only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-release-checksum-reference
+          path: receipt/result.txt
+          if-no-files-found: error
+          retention-days: 7
