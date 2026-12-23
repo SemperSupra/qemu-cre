@@ -57,7 +57,7 @@ cp usr/share/base-passwd/passwd.master etc/passwd
 cp usr/share/base-passwd/group.master etc/group
 printf 'crearm\n' > etc/hostname
 printf '%s\t%s\n' "$tool" "$version" > etc/cre-bench-tool
-case "$PI_TAIL_ORDER" in warm-first|direct-first) ;; *) exit 6;; esac
+case "$PI_TAIL_ORDER" in warm-first|direct-first|cold-first|guest) ;; *) exit 6;; esac
 printf '%s\n' "$PI_TAIL_ORDER" > etc/cre-read-order
 printf '%s\n' "$PI_TAIL_ORDER" > /out/evidence/read-order.txt
 printf '/dev/mmcblk0p2 / ext4 defaults 0 0\n' > etc/fstab
@@ -153,6 +153,36 @@ echo "$after" > /var/lib/cre-live
 sync
 echo "CRE_AFTER $(cat /var/lib/cre-live)"
 if test -L /sys/bus/sdio/devices/mmc1:1234:1/driver; then echo "CRE_BOUND $(readlink -f /sys/bus/sdio/devices/mmc1:1234:1/driver)"; else echo CRE_UNBOUND; fi
+# Disposable synthetic guest: capability-first; do not claim absent hardware.
+if test "$(cat /etc/cre-read-order)" = guest; then
+  echo CRE_GUEST_PROBE_BEGIN
+  cat /proc/interrupts | sed 's/^/CRE_GUEST_IRQ_BEFORE /'
+  found=0
+  for a in /sys/class/i2c-adapter/i2c-*; do
+    test -e "$a" || continue
+    echo "CRE_GUEST_I2C_ADAPTER $a $(cat "$a/name")"
+    test -w "$a/new_device" || continue
+    b=${a##*/i2c-}
+    if printf 'tmp105 0x50\n' > "$a/new_device" 2>/dev/null; then
+      dev="/sys/bus/i2c/devices/$b-0050"
+      if test -L "$dev/driver"; then echo "CRE_GUEST_I2C_DRIVER $(readlink -f "$dev/driver")"; fi
+      for f in "$dev"/hwmon/hwmon*/temp1_input; do
+        test -r "$f" || continue
+        if v1=$(cat "$f") && v2=$(cat "$f"); then
+          case "$v1:$v2" in *[!0-9:-]*|:*) ;; *) echo "CRE_GUEST_I2C_READ path=$f first=$v1 second=$v2"; found=$((found+1));; esac
+        fi
+      done
+      printf '0x50\n' > "$a/delete_device" 2>/dev/null || echo CRE_GUEST_I2C_CLEANUP_UNAVAILABLE
+    else
+      echo "CRE_GUEST_I2C_BIND_UNAVAILABLE $a"
+    fi
+  done
+  echo "CRE_GUEST_I2C_READ_COUNT $found"
+  for d in /sys/class/dma/* /sys/bus/platform/drivers/*dma*; do test ! -e "$d" || echo "CRE_GUEST_DMA $d"; done
+  cat /proc/interrupts | sed 's/^/CRE_GUEST_IRQ_AFTER /'
+  echo CRE_GUEST_PROBE_END
+fi
+
 # Admission-only guest smoke; all writes to ordinary disposable ext4 files.
 read -r bench version < /etc/cre-bench-tool
 echo "CRE_BENCH_BEGIN tool=$bench package=$version"
@@ -238,17 +268,22 @@ worker() {
           timeout 30 sync "$file" || return 1
           read -r up rest < /proc/uptime
           echo "CRE_PHASE_END name=sync uptime=$up"
-          case "$(cat /etc/cre-read-order)" in warm-first) reads="warm direct";; direct-first) reads="direct warm";; *) return 1;; esac
+          case "$(cat /etc/cre-read-order)" in warm-first) reads="warm direct cold";; direct-first) reads="direct cold warm";; cold-first) reads="cold warm direct";; guest) reads="warm direct";; *) return 1;; esac
           for kind in $reads; do
             case "$kind" in
               warm) timeout 30 cat "$file" >/dev/null || return 1; direct=0; invalidate=0;;
               direct) direct=1; invalidate=1;;
+              cold) direct=0; invalidate=1;;
             esac
             read -r up rest < /proc/uptime
             echo "CRE_READ_BEGIN kind=$kind uptime=$up"
             echo "CRE_READ_DISK_BEFORE kind=$kind $(read_disk /proc/diskstats)"
+            read -r cpu < /proc/stat
+            echo "CRE_R3_CPU_BEFORE kind=$kind $cpu"
             timeout 90 fio --name=cre-cycle --filename="$file" --size=4m --bs=64k --rw=write --ioengine=sync --direct="$direct" --invalidate="$invalidate" --fdatasync=0 --verify=crc32c --verify_only=1 --do_verify=1 --verify_fatal=1 --output-format=terse || return 1
             echo "CRE_READ_DISK_AFTER kind=$kind $(read_disk /proc/diskstats)"
+            read -r cpu < /proc/stat
+            echo "CRE_R3_CPU_AFTER kind=$kind $cpu"
             read -r up rest < /proc/uptime
             echo "CRE_READ_END kind=$kind uptime=$up"
           done

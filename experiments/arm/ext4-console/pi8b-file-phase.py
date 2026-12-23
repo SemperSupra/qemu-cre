@@ -69,6 +69,9 @@ os.environ.update(CRE_SDIO="1",CRE_FAULT="normal")
 d=OUT/mode
 cmd=args_for(board,"original")
 cmd[0]=str(Path("../bin/fixed",cmd[0]).resolve())
+if os.environ.get("PI_TAIL_ORDER") == "guest":
+    for bus in range(3):
+        cmd += ["-device",f"tmp105,address=0x50,bus=i2c-bus.{bus}"]
 i=cmd.index("-append")+1
 cmd[i]=cmd[i].replace("ttyAMA1","ttyS0")+" 8250.nr_uarts=1 cresoak="+mode
 # No high-volume controller trace during disk workloads; count qualification is a separate workcell.

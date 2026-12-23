@@ -1,7 +1,7 @@
-name: PI-8B paired warm-buffered vs direct verify-read tail diagnostic
+name: Pi R3 cold warm direct and guest-driver effects
 on:
   push:
-    branches: [rdte/pi8b-read-tail-20261223]
+    branches: [rdte/pi8b-r3-guest-20261223]
 permissions:
   contents: read
   actions: read
@@ -11,9 +11,9 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
-        order: [warm-first, direct-first]
+        order: [warm-first, direct-first, cold-first, guest]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -43,13 +43,13 @@ jobs:
         run: |
           set -euo pipefail
           gh run download 50957359156 --name pi8b-preflight-fio --dir package-reference --repo SemperSupra/qemu-cre
-      - name: Run matched guest read-tail diagnostic
+      - name: Run matched read-tail or guest-driver diagnostic
         env:
           PI_TAIL_ORDER: ${{ matrix.order }}
         run: bash experiments/arm/ext4-console/pi8b-tail.sh fio
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pi8b-tail-${{ matrix.order }}
+          name: pi8b-r3-${{ matrix.order }}
           path: work/evidence/
           retention-days: 30

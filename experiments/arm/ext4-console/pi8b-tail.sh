@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 top=$PWD
-case "$PI_TAIL_ORDER" in warm-first|direct-first) ;; *) exit 6;; esac
+case "$PI_TAIL_ORDER" in warm-first|direct-first|cold-first|guest) ;; *) exit 6;; esac
 mkdir -p work/evidence bin/{control,fixed} donor
 case "$1" in fio) want=2f5a7c7d9fd8092150fe6efd62b9ff091275c0b0b7a39a80ee259fd294da0b3a ;; stress-ng) want=672aa78440e59fa25a4f81bce43c7f28c34de32b606b8a75c7f83a7c51878ac3 ;; *) exit 2 ;; esac
 printf "%s  package-reference/selected.sha256\n" "$want" | sha256sum -c -
