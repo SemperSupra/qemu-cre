@@ -1,7 +1,7 @@
-name: Pi guest module admission and I2C sensor transaction
+name: Pi guest I2C registered-bus discovery and sensor transaction
 on:
   push:
-    branches: [rdte/pi-guest-i2c-modules-20261223]
+    branches: [rdte/pi-guest-i2c-bus-discovery-20261223]
 permissions:
   contents: read
   actions: read
@@ -58,6 +58,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pi-guest-i2c-module-admission
+          name: pi-guest-i2c-bus-discovery
           path: work/evidence/
           retention-days: 30

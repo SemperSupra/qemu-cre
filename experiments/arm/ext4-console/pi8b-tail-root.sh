@@ -183,7 +183,14 @@ if test "$(cat /etc/cre-read-order)" = guest; then
   else echo CRE_GUEST_MODPROBE_UNAVAILABLE; fi
   echo CRE_GUEST_KCONFIG_END
   found=0
-  for a in /sys/class/i2c-adapter/i2c-*; do
+  # Registered adapters are bus devices; i2c-adapter compatibility class may not exist.
+  for p in /sys/bus/i2c/devices /sys/class/i2c-adapter /sys/class/i2c-dev; do
+    if test -d "$p"; then
+      echo "CRE_GUEST_I2C_DISCOVERY_PATH $p present"
+      for x in "$p"/*; do test ! -e "$x" || echo "CRE_GUEST_I2C_DISCOVERY_ENTRY $x $(readlink -f "$x")"; done
+    else echo "CRE_GUEST_I2C_DISCOVERY_PATH $p absent"; fi
+  done
+  for a in /sys/bus/i2c/devices/i2c-*; do
     test -e "$a" || continue
     echo "CRE_GUEST_I2C_ADAPTER $a $(cat "$a/name")"
     test -w "$a/new_device" || continue
