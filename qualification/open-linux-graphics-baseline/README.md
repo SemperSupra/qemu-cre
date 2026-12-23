@@ -4,3 +4,6 @@ Evidence gate only — not a published CRE release or physical GPU qualification
 
 ## Reproduction
 The bounded workflow is `.github/workflows/open-linux-graphics-baseline.yml`; each block invokes `python3 qualification/open-linux-graphics-baseline/group.py BLOCK` after the workflow's public package install and source preparation. The inherited MIT stock display and Python harnesses remain on their exact prior candidate refs. Runner-visible resource data does not establish physical host independence. Independent raw archive verification plus maintainer review are required before promotion. No private inputs, guest network, GPU allocation or host changes.
+
+## Producer receipt shape guard
+The producer validates exact integer types (excluding booleans), four typed ordered frame records, dimensions/check counts, zero mismatch, digest shape, guest cursor condition and actual VirGL exactness flag. Run `python3 qualification/open-linux-graphics-baseline/test_group.py` and the same command with `python3 -O`. These isolated subprocess doubles deliberately contain no raw graphics; they exercise the receipt contract, not raw witness acceptance. The independent archive verifier still must check actual raw pixels and exact source and runtime identities. Native blocks remain independent and unchanged in workload; no hard CPU, Venus or physical GPU qualification.

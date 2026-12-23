@@ -55,9 +55,23 @@ def main():
             if not result.exists():continue
             r=json.loads(result.read_text())
             one["result"]=r.get("result")
-            one["complete"]=r.get("guest_fixture_exit")==0 and r.get("hardware_qualified") is False
-            if cell=="2d":one["complete"]=one["complete"] and len(r.get("frames",[]))==4 and "vt.global_cursor_default=0" in r.get("guest_cmdline","").split()
-            else:one["complete"]=one["complete"] and r.get("actual_bytes")==1024 and r.get("expected_pixels")==256
+            one["complete"]=type(r.get("guest_fixture_exit")) is int and r["guest_fixture_exit"]==0 and r.get("hardware_qualified") is False
+            if cell=="2d":
+                frames=r.get("frames")
+                valid=isinstance(frames,list) and len(frames)==4
+                if valid:
+                    valid=all(isinstance(f,dict) and f.get("file")==f"screen-{i}.ppm"
+                              and type(f.get("width")) is int and type(f.get("height")) is int
+                              and 64<=f["width"]<=4096 and 64<=f["height"]<=4096
+                              and type(f.get("checked_pixels")) is int and f["checked_pixels"]==f["width"]*f["height"]
+                              and type(f.get("mismatch_pixels")) is int and f["mismatch_pixels"]==0
+                              and "mismatch_bbox" in f and f["mismatch_bbox"] is None
+                              and isinstance(f.get("sha256"),str) and len(f["sha256"])==64
+                              and all(c in "0123456789abcdef" for c in f["sha256"])
+                              for i,f in enumerate(frames))
+                cmd=r.get("guest_cmdline")
+                one["complete"]=one["complete"] and valid and isinstance(cmd,str) and "vt.global_cursor_default=0" in cmd.split()
+            else:one["complete"]=one["complete"] and type(r.get("actual_bytes")) is int and r["actual_bytes"]==1024 and type(r.get("expected_pixels")) is int and r["expected_pixels"]==256 and r.get("byte_exact") is True
     report["qemu_after"]=qemu_sha()
     require(report["qemu_before"]==report["qemu_after"],"QEMU binary changed")
     if len(report["runs"])==2 and all(r["complete"] and r.get("exit")==0 and r.get("result")=="PASS" for r in report["runs"]):
