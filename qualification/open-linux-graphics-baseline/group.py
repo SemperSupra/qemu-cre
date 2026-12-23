@@ -10,6 +10,12 @@ order=["2d","virgl"] if block==1 else ["virgl","2d"]
 report={"block":block,"order":order,"result":"INCOMPLETE","runs":[],"hardware_qualified":False}
 def require(val,msg):
     if not val:raise ValueError(msg)
+def unique_object(pairs):
+    obj={}
+    for key,value in pairs:
+        require(key not in obj,"duplicate receipt key: "+key)
+        obj[key]=value
+    return obj
 def sha(path):
     h=hashlib.sha256()
     with open(path,"rb") as f:
@@ -53,7 +59,8 @@ def main():
             require(one["before"]==one["after"],"lane build identity changed")
             result=dest/"result.json"
             if not result.exists():continue
-            r=json.loads(result.read_text())
+            r=json.loads(result.read_text(),object_pairs_hook=unique_object)
+            require(isinstance(r,dict) and r.get("cell")==arg,"wrong or missing child receipt cell")
             one["result"]=r.get("result")
             one["complete"]=type(r.get("guest_fixture_exit")) is int and r["guest_fixture_exit"]==0 and r.get("hardware_qualified") is False
             if cell=="2d":
@@ -62,7 +69,7 @@ def main():
                 if valid:
                     valid=all(isinstance(f,dict) and f.get("file")==f"screen-{i}.ppm"
                               and type(f.get("width")) is int and type(f.get("height")) is int
-                              and 64<=f["width"]<=4096 and 64<=f["height"]<=4096
+                              and f["width"]==1280 and f["height"]==800
                               and type(f.get("checked_pixels")) is int and f["checked_pixels"]==f["width"]*f["height"]
                               and type(f.get("mismatch_pixels")) is int and f["mismatch_pixels"]==0
                               and "mismatch_bbox" in f and f["mismatch_bbox"] is None
@@ -70,7 +77,7 @@ def main():
                               and all(c in "0123456789abcdef" for c in f["sha256"])
                               for i,f in enumerate(frames))
                 cmd=r.get("guest_cmdline")
-                one["complete"]=one["complete"] and valid and isinstance(cmd,str) and "vt.global_cursor_default=0" in cmd.split()
+                one["complete"]=one["complete"] and valid and isinstance(cmd,str) and [token for token in cmd.split() if token.startswith("vt.global_cursor_default=")]==["vt.global_cursor_default=0"]
             else:one["complete"]=one["complete"] and type(r.get("actual_bytes")) is int and r["actual_bytes"]==1024 and type(r.get("expected_pixels")) is int and r["expected_pixels"]==256 and r.get("byte_exact") is True
     report["qemu_after"]=qemu_sha()
     require(report["qemu_before"]==report["qemu_after"],"QEMU binary changed")
