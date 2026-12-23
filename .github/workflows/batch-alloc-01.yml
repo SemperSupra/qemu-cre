@@ -1,0 +1,43 @@
+name: Ordinary application allocation comparison BATCH-ALLOC-01
+on:
+  pull_request:
+    paths:
+      - 'qualification/batch-alloc-01/**'
+      - '.github/workflows/batch-alloc-01.yml'
+permissions:
+  contents: read
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [linux-group, linux-headless-control]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Bounded matched fixture batch
+        env:
+          FIXTURE_MODE: ${{ matrix.mode }}
+        run: python3 qualification/batch-alloc-01/batch.py --mode "$FIXTURE_MODE" --out "$RUNNER_TEMP/batch-alloc-01"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ${{ matrix.mode }}
+          path: ${{ runner.temp }}/batch-alloc-01
+          retention-days: 7
+          if-no-files-found: warn
+  mac-intel:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Native render and vector batch
+        run: python3 qualification/batch-alloc-01/batch.py --mode mac-intel-group --out "$RUNNER_TEMP/batch-alloc-01"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mac-intel-group
+          path: ${{ runner.temp }}/batch-alloc-01
+          retention-days: 7
+          if-no-files-found: warn
