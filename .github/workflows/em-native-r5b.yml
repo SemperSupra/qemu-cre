@@ -1,0 +1,63 @@
+name: EM-R5 native model adapters
+on:
+  push:
+    branches: [em-native-r5b-20261223]
+permissions:
+  contents: read
+jobs:
+  native:
+    name: EM-R5 ${{ matrix.cell }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [timer-pi2, timer-pi3, gpio-pi2, gpio-pi3, gpu]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-system-gui
+      - name: Build exact upstream QEMU with builtin QTest accelerator
+        if: startsWith(matrix.cell, 'timer')
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends git build-essential ninja-build pkg-config python3-venv libglib2.0-dev libpixman-1-dev libfdt-dev zlib1g-dev
+          pin=11aa0b1ff115b86160c4d37e7c37e6a6b13b77ea
+          src="$RUNNER_TEMP/qemu-src"
+          mkdir -p "$src" evidence
+          git -C "$src" init -q
+          git -C "$src" fetch --depth=1 https://github.com/qemu/qemu.git "$pin"
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$pin"
+          printf '%s\n' "$pin" > evidence/upstream.txt
+          sha256sum "$src/hw/timer/bcm2835_systmr.c" "$src/hw/arm/bcm2835_peripherals.c" > evidence/upstream-sources.sha256
+          target=arm
+          if [[ "$CELL" == timer-pi3 ]]; then target=aarch64; fi
+          mkdir -p "$src/build"
+          cd "$src/build"
+          ../configure --target-list="$target-softmmu" --disable-modules --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-vnc --disable-slirp --disable-capstone 2>&1 | tee "$GITHUB_WORKSPACE/evidence/configure.log"
+          ninja -j 3 "qemu-system-$target" 2>&1 | tee "$GITHUB_WORKSPACE/evidence/build.log"
+          printf 'EM_QEMU_BIN=%s\nEM_QEMU_BIOS=%s\n' "$src/build/qemu-system-$target" "$src/pc-bios" >> "$GITHUB_ENV"
+      - name: Native QEMU model and independent receipt oracle
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          printf '%s\n' "$GITHUB_SHA" > evidence/head.txt
+          dpkg-query -W qemu-system-arm qemu-system-gui > evidence/packages.txt
+          sha256sum qualification/emulator-primitives-r{4,5}/*.py > evidence/source.sha256
+          python3 qualification/emulator-primitives-r5/native.py "$CELL" --out evidence/receipt.json 2>&1 | tee evidence/native.log
+          python3 qualification/emulator-primitives-r5/validate.py evidence/receipt.json | tee evidence/validation.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: em-r5-${{ matrix.cell }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn

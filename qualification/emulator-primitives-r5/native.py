@@ -15,10 +15,10 @@ class Native:
     def __enter__(self):
         self.tmp=tempfile.TemporaryDirectory(); self.path=Path(self.tmp.name)
         self.log=open(self.path/"qemu.log","wb"); self.socks=[]; self.files=[]
-        binary=shutil.which("qemu-system-arm" if self.machine=="raspi2b" else "qemu-system-aarch64")
+        binary=os.environ.get("EM_QEMU_BIN") or shutil.which("qemu-system-arm" if self.machine=="raspi2b" else "qemu-system-aarch64")
         need(binary,"QEMU package missing")
         self.binary_sha=sha(Path(binary).read_bytes())
-        self.proc=subprocess.Popen([binary,"-machine",self.machine+",accel="+self.accel,"-S","-nodefaults","-display","none","-monitor","none","-serial","none","-qtest","unix:"+str(self.path/"test")+",server=on,wait=off","-qmp","unix:"+str(self.path/"qmp")+",server=on,wait=off",*self.extra],stdout=self.log,stderr=self.log)
+        self.proc=subprocess.Popen([binary,* (["-L",os.environ["EM_QEMU_BIOS"]] if "EM_QEMU_BIOS" in os.environ else []),"-machine",self.machine+",accel="+self.accel,"-S","-nodefaults","-display","none","-monitor","none","-serial","none","-qtest","unix:"+str(self.path/"test")+",server=on,wait=off","-qmp","unix:"+str(self.path/"qmp")+",server=on,wait=off",*self.extra],stdout=self.log,stderr=self.log)
         try:
             self.t=self.connect("test"); self.m=self.connect("qmp")
             need("QMP" in json.loads(self.m.readline()),"QMP greeting")
@@ -100,7 +100,7 @@ def timer(board):
 
 def gpio(board):
     def run(observe):
-        with Native(board,"qtest",["-m","1G"]) as q:
+        with Native(board,"tcg",["-m","1G"]) as q:
             b=0x3f200000
             # Output pins 0 and 1; input pin 2 is not used as external GPIO witness.
             q.w(b,9); q.w(b+0x1c,3)
@@ -116,7 +116,7 @@ def gpio(board):
 
 def gpu():
     # A real VirtIO-GPU device-model control queue, not a graphics API or fake GPU.
-    with Native("virt","qtest",["-cpu","cortex-a57","-m","128M","-global","virtio-mmio.force-legacy=false","-device","virtio-gpu-device"]) as q:
+    with Native("virt","tcg",["-cpu","cortex-a57","-m","128M","-global","virtio-mmio.force-legacy=false","-device","virtio-gpu-device"]) as q:
         regs=[a for a in range(0x0a000000,0x0a004000,0x200) if q.r(a)==0x74726976 and q.r(a+8)==16]
         need(len(regs)==1,"one virtio-gpu device"); b=regs[0]
         need(q.r(b+4)==2,"modern virtio")
@@ -139,7 +139,7 @@ def gpu():
             deadline=time.monotonic()+3
             while struct.unpack("<H",q.get(used+2,2))[0]!=i+1:
                 need(time.monotonic()<deadline,"GPU used ring timeout")
-                q.step(1000);time.sleep(.005)
+                time.sleep(.005)
             raw=q.get(response,24); independent=q.dump(response,24)
             rtype,flags,gotfence,ctx,pad=struct.unpack("<IIQII",raw)
             elemid,usedlen=struct.unpack("<II",q.get(used+4+8*(i%8),8))
