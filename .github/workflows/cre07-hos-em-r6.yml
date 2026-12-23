@@ -1,0 +1,35 @@
+name: CRE-07 HOS EM-R6 live generation gate trace equivalence
+on:
+  push:
+    branches: [rdte/hos-em-r6-20261223]
+    paths:
+      - 'hardware/accelerators/rutabaga/hos_em_r6*'
+      - 'hardware/accelerators/rutabaga/test_hos_em_r6_gate.py'
+      - '.github/workflows/cre07-hos-em-r6.yml'
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        block: [1, 2]
+    env:
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          bash hardware/accelerators/rutabaga/hos_em_r6.sh 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hos-em-r6-live-block-${{ matrix.block }}
+          path: out/
+          retention-days: 7
