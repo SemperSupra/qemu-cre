@@ -1,0 +1,41 @@
+name: Q3 exact release-stack audit
+on:
+  pull_request:
+    paths:
+      - 'qualification/q3-release-stack-audit/**'
+      - '.github/workflows/q3-release-stack-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Fetch exact public pins and audit
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          mkdir -p evidence
+          python3 -c 'import json; d=json.load(open("qualification/q3-release-stack-audit/pins.json")); print("\n".join(sorted({x[k] for x in d["stack"] for k in ("head","base")})))' > evidence/pins.txt
+          while read -r sha; do git cat-file -e "$sha^{commit}" || git fetch --no-tags origin "$sha"; done < evidence/pins.txt
+          sha256sum qualification/q3-release-stack-audit/{pins.json,audit.py} > evidence/source-sha256.txt
+          if [ "$MODE" = optimized ]; then
+            python3 -O qualification/q3-release-stack-audit/audit.py > evidence/receipt.json
+          else
+            python3 qualification/q3-release-stack-audit/audit.py > evidence/receipt.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: q3-stack-audit-${{ matrix.mode }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,137 @@
+{
+  "scope": "immutable source graph and fixture lineage only; no acceptance",
+  "stack": [
+    {
+      "pr": 38,
+      "head": "727f75726ec1afee6af3e66e6998105844803cfe",
+      "base": "ff9e6e451a631acca62b525b8cbdfa4ed885b1d7",
+      "paths": [
+        ".github/workflows/open-linux-graphics.yml",
+        ".github/workflows/open-linux-virgl-repeat.yml",
+        "qualification/open-linux-graphics/LICENSE",
+        "qualification/open-linux-graphics/README.md",
+        "qualification/open-linux-graphics/display.c",
+        "qualification/open-linux-graphics/prepare.sh",
+        "qualification/open-linux-graphics/run.py",
+        "qualification/open-linux-graphics/venus.c"
+      ]
+    },
+    {
+      "pr": 57,
+      "head": "37ccaaf7cf5e7b4682795a7f418ce4241c54f57b",
+      "base": "727f75726ec1afee6af3e66e6998105844803cfe",
+      "paths": [
+        ".github/workflows/open-linux-graphics-quadrants.yml",
+        "qualification/open-linux-graphics-quadrants/README.md",
+        "qualification/open-linux-graphics-quadrants/display.c",
+        "qualification/open-linux-graphics-quadrants/run.py"
+      ]
+    },
+    {
+      "pr": 59,
+      "head": "b2aec7af6da0222bb77ea33486b39c5d1087bba2",
+      "base": "37ccaaf7cf5e7b4682795a7f418ce4241c54f57b",
+      "paths": [
+        ".github/workflows/open-linux-graphics-whole-frame.yml",
+        "qualification/open-linux-graphics-whole-frame/README.md",
+        "qualification/open-linux-graphics-whole-frame/run.py"
+      ]
+    },
+    {
+      "pr": 76,
+      "head": "f17c5beb9f54ab86d4eeec5590d875e15633f9f8",
+      "base": "b2aec7af6da0222bb77ea33486b39c5d1087bba2",
+      "paths": [
+        ".github/workflows/open-linux-graphics-whole-frame-repl.yml",
+        "qualification/open-linux-graphics-whole-frame-repl/README.md",
+        "qualification/open-linux-graphics-whole-frame-repl/group.py"
+      ]
+    },
+    {
+      "pr": 79,
+      "head": "ddf8fb44ef79acc06123ce84347e0f1f14918825",
+      "base": "f17c5beb9f54ab86d4eeec5590d875e15633f9f8",
+      "paths": [
+        ".github/workflows/open-linux-graphics-baseline.yml",
+        "qualification/open-linux-graphics-baseline/README.md",
+        "qualification/open-linux-graphics-baseline/group.py"
+      ]
+    },
+    {
+      "pr": 85,
+      "head": "483c9df1892aa9687dc552844b12f0adee076cff",
+      "base": "ddf8fb44ef79acc06123ce84347e0f1f14918825",
+      "paths": [
+        ".github/workflows/open-linux-graphics-baseline.yml",
+        "qualification/open-linux-graphics-baseline/README.md",
+        "qualification/open-linux-graphics-baseline/group.py",
+        "qualification/open-linux-graphics-baseline/test_group.py"
+      ]
+    },
+    {
+      "pr": 88,
+      "head": "10f74f24dd14c020a8d71e98c0b70144a17e2b90",
+      "base": "483c9df1892aa9687dc552844b12f0adee076cff",
+      "paths": [
+        ".github/workflows/open-linux-graphics-baseline.yml",
+        "qualification/open-linux-graphics-baseline/README.md",
+        "qualification/open-linux-graphics-baseline/group.py",
+        "qualification/open-linux-graphics-baseline/test_group.py",
+        "qualification/open-linux-graphics-baseline/test_receipt_contract.py"
+      ]
+    },
+    {
+      "pr": 89,
+      "head": "fa87f7e11b1cf9eca4f70b47566f4536a91e4c81",
+      "base": "ff9e6e451a631acca62b525b8cbdfa4ed885b1d7",
+      "paths": [
+        ".github/workflows/q3-release-consumer.yml",
+        "qualification/q3-release-consumer/README.md",
+        "qualification/q3-release-consumer/check.py",
+        "registry/capabilities/stock-virtual-graphics.json"
+      ]
+    },
+    {
+      "pr": 90,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "base": "483c9df1892aa9687dc552844b12f0adee076cff",
+      "paths": [
+        ".github/workflows/open-linux-graphics-baseline.yml",
+        "qualification/open-linux-graphics-baseline/README.md",
+        "qualification/open-linux-graphics-baseline/group.py",
+        "qualification/open-linux-graphics-baseline/test_group.py",
+        "qualification/open-linux-graphics-baseline/test_review.py"
+      ]
+    }
+  ],
+  "sibling_group": [
+    88,
+    90
+  ],
+  "same_blobs": [
+    {
+      "path": "qualification/open-linux-graphics-baseline/group.py",
+      "sha": "bd22a62734e65659732820a755fd4a12e90fc8b2"
+    },
+    {
+      "path": "qualification/open-linux-graphics-baseline/test_group.py",
+      "sha": "2446eee77f1df026636e7e08eacc877953448745"
+    },
+    {
+      "path": "qualification/open-linux-graphics-quadrants/display.c",
+      "sha": "0975d3386d77526bd69ed3053180ebe20dd6270e"
+    },
+    {
+      "path": "qualification/open-linux-graphics-quadrants/run.py",
+      "sha": "04f5ee077cc4db64f55eaf301687f92c7ccd567c"
+    },
+    {
+      "path": "qualification/open-linux-graphics-whole-frame/run.py",
+      "sha": "81cb4e6a20476ebb96b94c0eb5e9aa1d87284450"
+    },
+    {
+      "path": "qualification/open-linux-graphics/prepare.sh",
+      "sha": "0e1c142e7aaf2f4f999acd04bcc0330bd4e73730"
+    }
+  ]
+}
