@@ -1,0 +1,40 @@
+name: Ordinary CPU Vulkan qualification DOE CPU 02-05
+on:
+  pull_request:
+    paths:
+      - qualification/batch-alloc-06/**
+      - .github/workflows/batch-alloc-06.yml
+permissions:
+  contents: read
+jobs:
+  experiment:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
+        cohort: [surface-x86, replicate-x86, replicate-arm]
+        include:
+          - cohort: surface-x86
+            suite: surface
+            stratum: x86
+            runner: ubuntu-24.04
+          - cohort: replicate-x86
+            suite: replicate
+            stratum: x86
+            runner: ubuntu-24.04
+          - cohort: replicate-arm
+            suite: replicate
+            stratum: arm
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: python3 qualification/batch-alloc-06/group.py --block ${{ matrix.block }} --suite ${{ matrix.suite }} --stratum ${{ matrix.stratum }} --out "$RUNNER_TEMP/batch-alloc-06"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: doe-${{ matrix.cohort }}-block-${{ matrix.block }}
+          path: ${{ runner.temp }}/batch-alloc-06
+          retention-days: 7
