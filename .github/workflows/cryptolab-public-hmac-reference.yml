@@ -1,0 +1,80 @@
+name: Public HMAC reference checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cryptolab-public-hmac-reference.yml'
+permissions:
+  contents: read
+jobs:
+  public-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [normal, optimized]
+    steps:
+      - name: Run public RFC fixture
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/public-hmac"
+          cd "$RUNNER_TEMP/public-hmac"
+          printf '%s\n' "mode=$MODE" "run=$GITHUB_RUN_ID" "workflow_sha=$GITHUB_SHA" > scope.txt
+          cat > reference.py <<'PY'
+          """Public RFC 4231 §4.2 host-only interoperability, no operational keys."""
+          import hashlib, hmac, json, platform, ssl, subprocess
+          
+          KEY = bytes.fromhex("0b" * 20)
+          DATA = bytes.fromhex("4869205468657265")
+          EXPECTED = {
+              "sha256": "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+              "sha512": "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854",
+          }
+          def cli(alg, key, data):
+              return subprocess.run(["openssl", "dgst", "-"+alg, "-mac", "HMAC",
+                                     "-macopt", "hexkey:"+key.hex(), "-binary"],
+                                    input=data, capture_output=True, check=True, timeout=5).stdout.hex()
+          def py(alg, key, data):
+              return hmac.digest(key, data, alg).hex()
+          rows = []
+          for alg, expected in EXPECTED.items():
+              for label, key, data, match in [
+                  ("known-answer", KEY, DATA, True),
+                  ("modified-public-message", KEY, DATA+b"!", False),
+                  ("modified-public-test-key", bytes([KEY[0]^1])+KEY[1:], DATA, False),
+              ]:
+                  a, b = py(alg, key, data), cli(alg, key, data)
+                  passed = a == b and (a == expected) == match and (b == expected) == match
+                  rows.append(dict(algorithm=alg, case=label, key_hex=key.hex(), message_hex=data.hex(),
+                                   python=a, openssl=b, oracle=expected, expect_match=match, passed=passed))
+                  if not passed:
+                      raise SystemExit("fixture mismatch: "+alg+" "+label)
+          print(json.dumps(dict(scope="public host reference only", source="RFC 4231 section 4.2",
+                python=platform.python_version(), host=platform.platform(), python_ssl=ssl.OPENSSL_VERSION,
+                openssl=subprocess.check_output(["openssl","version"],text=True,timeout=5).strip(),
+                fixture_sha256=hashlib.sha256(KEY+DATA+b"".join(bytes.fromhex(x) for x in EXPECTED.values())).hexdigest(),
+                rows=rows, passed=len(rows)),sort_keys=True,indent=2))
+          PY
+          if [ "$MODE" = optimized ]; then
+            python3 -O reference.py > report.json
+          else
+            python3 reference.py > report.json
+          fi
+          cat report.json
+      - name: Manifest
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-hmac"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: public-hmac-${{ matrix.mode }}
+          path: ${{ runner.temp }}/public-hmac/
+          retention-days: 7
+          if-no-files-found: error
