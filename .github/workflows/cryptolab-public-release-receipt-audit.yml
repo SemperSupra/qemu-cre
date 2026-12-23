@@ -1,0 +1,71 @@
+name: CryptoLab release receipt audit
+on:
+  pull_request:
+    paths: ['.github/workflows/cryptolab-public-release-receipt-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  receipt-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 93
+            head: 8e1e0ecfa54a45c77861e4d1fa57abd1568ef6f8
+            merge: 36ff804b7a36face800b4dd161397a5aaeca2c14
+            run: 51290574584
+            blob: 677629c11cb6dcaebd5d111e1d26ca8010e9a90b
+            path: .github/workflows/cryptolab-stock-guest-kat.yml
+          - pr: 94
+            head: 8a44d31025f78acc97937974db36787c458eee88
+            merge: 051fca19eacc099e32f216ec1714e8b3e00a6cad
+            run: 51290738305
+            blob: 5ea5fc0323d627ecf63bad40b02d1618654295c3
+            path: .github/workflows/cryptolab-re-d8-public-audit.yml
+    steps:
+      - name: Verify frozen public release receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.pr }}
+          HEAD: ${{ matrix.head }}
+          MERGE: ${{ matrix.merge }}
+          RUN: ${{ matrix.run }}
+          BLOB: ${{ matrix.blob }}
+          FILE: ${{ matrix.path }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > evidence/pr.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > evidence/run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" > evidence/jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/contents/$FILE?ref=$HEAD" > evidence/head.json
+          gh api "repos/$GITHUB_REPOSITORY/contents/$FILE?ref=$MERGE" > evidence/merge.json
+          python3 - <<'PY' > evidence/receipt.json
+          import base64, hashlib, json, os, pathlib
+          p=pathlib.Path("evidence")
+          get=lambda n:json.loads((p/n).read_text())
+          def require(x, reason):
+              if not x: raise ValueError(reason)
+          pr,r,j,h,m=[get(x) for x in ["pr.json","run.json","jobs.json","head.json","merge.json"]]
+          env=os.environ
+          require(pr["head"]["sha"]==env["HEAD"],"head drift")
+          require(pr["state"]=="open" and pr["draft"] and not pr["merged"],"release state")
+          require(r["id"]==int(env["RUN"]) and r["conclusion"]=="success","run")
+          require(j["total_count"]==2 and len(j["jobs"])==2 and all(x["conclusion"]=="success" for x in j["jobs"]),"jobs")
+          a=base64.b64decode(h["content"]); b=base64.b64decode(m["content"])
+          blob=hashlib.sha1(b"blob "+str(len(a)).encode()+b"\x00"+a).hexdigest()
+          require(a==b and blob==h["sha"]==m["sha"]==env["BLOB"],"source identity")
+          print(json.dumps({"pr":int(env["PR"]),"head":env["HEAD"],"merge":env["MERGE"],"run":int(env["RUN"]),"two_jobs_success":True,"blob":blob,"scope":"provenance only"},sort_keys=True))
+          PY
+          cat evidence/receipt.json
+          (cd evidence; sha256sum *.json > manifest.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-audit-${{ matrix.pr }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
