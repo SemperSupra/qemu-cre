@@ -57,7 +57,7 @@ cp usr/share/base-passwd/passwd.master etc/passwd
 cp usr/share/base-passwd/group.master etc/group
 printf 'crearm\n' > etc/hostname
 printf '%s\t%s\n' "$tool" "$version" > etc/cre-bench-tool
-case "$PI_TAIL_ORDER" in warm-first|direct-first|cold-first|guest) ;; *) exit 6;; esac
+case "$PI_TAIL_ORDER" in warm-first|direct-first|cold-first|guest|trace) ;; *) exit 6;; esac
 printf '%s\n' "$PI_TAIL_ORDER" > etc/cre-read-order
 printf '%s\n' "$PI_TAIL_ORDER" > /out/evidence/read-order.txt
 printf '/dev/mmcblk0p2 / ext4 defaults 0 0\n' > etc/fstab
@@ -157,6 +157,22 @@ if test -L /sys/bus/sdio/devices/mmc1:1234:1/driver; then echo "CRE_BOUND $(read
 if test "$(cat /etc/cre-read-order)" = guest; then
   echo CRE_GUEST_PROBE_BEGIN
   while IFS= read -r line; do printf 'CRE_GUEST_IRQ_BEFORE %s\n' "$line"; done < /proc/interrupts
+  echo CRE_GUEST_KCONFIG_BEGIN
+  for k in /proc/config.gz /sys/module/i2c_bcm2835 /sys/module/i2c_dev /sys/bus/platform/drivers/i2c-bcm2835 /lib/modules/"$(uname -r)"; do
+    if test -e "$k"; then echo "CRE_GUEST_KCONFIG_PRESENT $k"; else echo "CRE_GUEST_KCONFIG_ABSENT $k"; fi
+  done
+  for p in /sys/bus/platform/devices/*i2c* /sys/bus/platform/devices/*804000*; do
+    test -e "$p" || continue
+    echo "CRE_GUEST_PLATFORM $p"
+    if test -L "$p/driver"; then echo "CRE_GUEST_PLATFORM_DRIVER $(readlink -f "$p/driver")"; else echo "CRE_GUEST_PLATFORM_UNBOUND $p"; fi
+    if test -r "$p/modalias"; then echo "CRE_GUEST_PLATFORM_ALIAS $(cat "$p/modalias")"; fi
+  done
+  if command -v modprobe >/dev/null; then
+    for m in i2c-bcm2835 i2c-dev lm75; do
+      if modprobe "$m" 2>&1; then echo "CRE_GUEST_MODPROBE $m rc=0"; else echo "CRE_GUEST_MODPROBE $m rc=$?"; fi
+    done
+  else echo CRE_GUEST_MODPROBE_UNAVAILABLE; fi
+  echo CRE_GUEST_KCONFIG_END
   found=0
   for a in /sys/class/i2c-adapter/i2c-*; do
     test -e "$a" || continue
@@ -268,7 +284,28 @@ worker() {
           timeout 30 sync "$file" || return 1
           read -r up rest < /proc/uptime
           echo "CRE_PHASE_END name=sync uptime=$up"
-          case "$(cat /etc/cre-read-order)" in warm-first) reads="warm direct cold";; direct-first) reads="direct cold warm";; cold-first) reads="cold warm direct";; guest) reads="warm direct";; *) return 1;; esac
+          case "$(cat /etc/cre-read-order)" in warm-first) reads="warm direct cold";; direct-first) reads="direct cold warm";; cold-first) reads="cold warm direct";; guest) reads="warm direct";; trace) reads="cold warm direct";; *) return 1;; esac
+          trdir=/sys/kernel/tracing
+          tracing=0
+          if test "$(cat /etc/cre-read-order)" = trace && test "$n" = 0; then
+            echo CRE_R4_TRACE_CAPABILITY
+            if ! test -w "$trdir/tracing_on"; then mount -t tracefs tracefs "$trdir" 2>/dev/null || :; fi
+            if test -w "$trdir/tracing_on" && test -w "$trdir/trace_marker"; then
+              echo 0 > "$trdir/tracing_on"
+              echo nop > "$trdir/current_tracer" || :
+              echo 256 > "$trdir/buffer_size_kb" || :
+              echo mono > "$trdir/trace_clock" || :
+              echo "CRE_R4_TRACE_CLOCK $(cat "$trdir/trace_clock")"
+              echo > "$trdir/trace"
+              count=0
+              for event in block/block_rq_issue block/block_rq_complete mmc/mmc_request_start mmc/mmc_request_done; do
+                if test -w "$trdir/events/$event/enable" && echo 1 > "$trdir/events/$event/enable"; then
+                  echo "CRE_R4_EVENT_ENABLED $event"; count=$((count+1))
+                else echo "CRE_R4_EVENT_ABSENT $event"; fi
+              done
+              if test "$count" -gt 0; then echo 1 > "$trdir/tracing_on"; tracing=1; else echo CRE_R4_TRACE_NO_EVENTS; fi
+            else echo CRE_R4_TRACE_UNAVAILABLE; fi
+          fi
           for kind in $reads; do
             case "$kind" in
               warm) timeout 30 cat "$file" >/dev/null || return 1; direct=0; invalidate=0;;
@@ -277,6 +314,7 @@ worker() {
             esac
             read -r up rest < /proc/uptime
             echo "CRE_READ_BEGIN kind=$kind uptime=$up"
+            if test "$tracing" = 1; then echo "CRE_R4_BEGIN $kind" > "$trdir/trace_marker"; fi
             echo "CRE_READ_DISK_BEFORE kind=$kind $(read_disk /proc/diskstats)"
             read -r cpu < /proc/stat
             echo "CRE_R3_CPU_BEFORE kind=$kind $cpu"
@@ -286,7 +324,16 @@ worker() {
             echo "CRE_R3_CPU_AFTER kind=$kind $cpu"
             read -r up rest < /proc/uptime
             echo "CRE_READ_END kind=$kind uptime=$up"
+            if test "$tracing" = 1; then echo "CRE_R4_END $kind" > "$trdir/trace_marker"; fi
           done
+          if test "$tracing" = 1; then
+            echo 0 > "$trdir/tracing_on"
+            echo CRE_R4_TRACE_BEGIN
+            head -c 200000 "$trdir/trace"
+            echo
+            echo CRE_R4_TRACE_END
+            for event in block/block_rq_issue block/block_rq_complete mmc/mmc_request_start mmc/mmc_request_done; do if test -w "$trdir/events/$event/enable"; then echo 0 > "$trdir/events/$event/enable"; fi; done
+          fi
         } > "$d/tool.log" 2>&1
         rm -f "$file"
         ;;
