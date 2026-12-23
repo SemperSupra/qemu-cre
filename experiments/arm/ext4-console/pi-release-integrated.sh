@@ -35,7 +35,11 @@ ninja -j"$(nproc)" qemu-system-aarch64 tests/qtest/bcm2835-i2c-test tests/qtest/
 ./qemu-system-aarch64 --version > "$e/qemu-version.txt"
 sha256sum qemu-system-aarch64 tests/qtest/bcm2835-i2c-test tests/qtest/bcm2835-dma-test tests/qtest/bcm2835-ic-test tests/qtest/bcm2838-genet-test > "$e/binaries.sha256"
 unset CRE_SDIO
-python3 "$here/pi-release-retire.py" "$PWD/qemu-system-aarch64" "$top/work/evidence/lifecycle"
+fail=0
+life_rc=0
+python3 "$here/pi-release-retire.py" "$PWD/qemu-system-aarch64" "$top/work/evidence/lifecycle" || life_rc=$?
+printf "%s\n" "$life_rc" > "$top/work/evidence/lifecycle/rc.txt"
+test "$life_rc" = 0 || fail=1
 # Two rounds, alternating suites, each on a fresh instance of the same emulator binary.
 for rep in 1 2; do
     for lane in i2c dma ic genet; do
@@ -48,11 +52,12 @@ for rep in 1 2; do
         set -e
         printf '%s\n' "$rc" > "$d/rc-$rep.txt"
         sha256sum -c "$e/binaries.sha256" > "$d/binary-after-$rep.txt"
-        test "$rc" = 0
+        test "$rc" = 0 || fail=1
         case "$lane" in i2c) count=3; board=raspi3b;; dma) count=1; board=raspi3b;; ic) count=2; board=raspi3b;; genet) count=2; board=raspi4b;; esac
-        grep -Fx "1..$count" "$d/tap-$rep.txt"
-        test "$(grep -c "^ok [0-9]" "$d/tap-$rep.txt")" = "$count"
-        ! grep -E "^not ok|^Bail out|# (SKIP|TODO)" "$d/tap-$rep.txt"
-        grep -F "$board" "$d/tap-$rep.txt"
+        grep -Fx "1..$count" "$d/tap-$rep.txt" || fail=1
+        test "$(grep -c "^ok [0-9]" "$d/tap-$rep.txt")" = "$count" || fail=1
+        if grep -E "^not ok|^Bail out|# (SKIP|TODO)" "$d/tap-$rep.txt"; then fail=1; fi
+        grep -F "$board" "$d/tap-$rep.txt" || fail=1
     done
 done
+exit "$fail"
