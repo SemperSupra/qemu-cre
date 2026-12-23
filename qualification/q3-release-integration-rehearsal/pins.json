@@ -1,0 +1,229 @@
+{
+  "base": "ff9e6e451a631acca62b525b8cbdfa4ed885b1d7",
+  "consumer": "f05f4cf3a459a47f7a58ddb45ad3be40e570c9f6",
+  "consumer_pr": 92,
+  "files": [
+    {
+      "blob": "666d8e6feed76fa275b6bf41365a0c9e3da21b82",
+      "bytes": 4320,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": ".github/workflows/open-linux-graphics-baseline.yml",
+      "sha256": "fa21e989eaf350656b91e1edc1d15163e1b6b952d5531d39603cee326b55d608"
+    },
+    {
+      "blob": "95c5377eb4fddbc686d1af64d52a3962ba62ca3d",
+      "bytes": 2654,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": ".github/workflows/open-linux-graphics-quadrants.yml",
+      "sha256": "759687f3d769470eb212d711bbdabe5a33b0a5308c5044252f4b65c60d536e80"
+    },
+    {
+      "blob": "b119961ea53484d140052b49e5be56f3bc322288",
+      "bytes": 3043,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": ".github/workflows/open-linux-graphics-whole-frame-repl.yml",
+      "sha256": "8244b13bbb872c0e6dfb699a546638962a4675bfd3434d1aa9b31416009b9003"
+    },
+    {
+      "blob": "ec5bbcc7e958bc6c5a0a5d481c784d6a74121aec",
+      "bytes": 2910,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": ".github/workflows/open-linux-graphics-whole-frame.yml",
+      "sha256": "0ad82a2c22e82d6978050b206916c4cb2a52f041194c57740751c598afc73bbf"
+    },
+    {
+      "blob": "f6c84bfb5021af202ce9608963a867a0566a008d",
+      "bytes": 2236,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": ".github/workflows/open-linux-graphics.yml",
+      "sha256": "023b9f1f366336e0d0a7d47083584ea6738d4f93b215274da97801c3435313e2"
+    },
+    {
+      "blob": "18b47d32314e1234fcbb1d7a4f89307f2d4e84ca",
+      "bytes": 2146,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": ".github/workflows/open-linux-virgl-repeat.yml",
+      "sha256": "a3163e48e020903e674fda9875b9b52ad2d8efc0016d75fae0345156bfba8c00"
+    },
+    {
+      "blob": "e7d98796bc87ff0982c9b998e62354e878ac4bbb",
+      "bytes": 2725,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": "qualification/open-linux-graphics-baseline/README.md",
+      "sha256": "dce3bd247893a2c903f5e49dde456994578d513c4671a47fefe45dda641c8270"
+    },
+    {
+      "blob": "bd22a62734e65659732820a755fd4a12e90fc8b2",
+      "bytes": 5711,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics-baseline/group.py",
+      "sha256": "68d7ab504b3fa6ab208ab5b32dddbb729692b4f3c88cf6d548366c14e8e932a0"
+    },
+    {
+      "blob": "2446eee77f1df026636e7e08eacc877953448745",
+      "bytes": 4073,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics-baseline/test_group.py",
+      "sha256": "1459f61d2a4280c108c7968e998ddf8b7fb9cc2bf4c4b7984f88f1106e2adcbf"
+    },
+    {
+      "blob": "6e4658262b1177bc7a458e1be2af5c98198aa479",
+      "bytes": 4101,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics-baseline/test_review.py",
+      "sha256": "cc0d83aa68e53613439a89af0e425d623cbd1519b60132ef71abcfa2bff5d681"
+    },
+    {
+      "blob": "72133da4cfcff29d9ec049c59446e9151ff74a52",
+      "bytes": 1294,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": "qualification/open-linux-graphics-quadrants/README.md",
+      "sha256": "fe798fbded22742aeb5ee6f18b5ddd66b12341dcfa487fe8ac4fb4f694ba47b8"
+    },
+    {
+      "blob": "0975d3386d77526bd69ed3053180ebe20dd6270e",
+      "bytes": 3593,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics-quadrants/display.c",
+      "sha256": "300c3ee9cdcd7bc00ebd5fa7f3d2b8aa26a48cae62888369ee5e26fd80a8b42c"
+    },
+    {
+      "blob": "04f5ee077cc4db64f55eaf301687f92c7ccd567c",
+      "bytes": 5417,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics-quadrants/run.py",
+      "sha256": "3dc6bc96ea58078b4d81fa735c27426ecd70acbe116be176836c072bc8bd5720"
+    },
+    {
+      "blob": "2e1e72f0e248ad6a70812c5a77e3b3dfab2d6d95",
+      "bytes": 1088,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": "qualification/open-linux-graphics-whole-frame-repl/README.md",
+      "sha256": "8b295fb2602bbc4300e437061d77f83ef41c235b5581270326ceb4936c1174bb"
+    },
+    {
+      "blob": "6275ad1f7b568614f547d57beca41eb7096c63dc",
+      "bytes": 3792,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics-whole-frame-repl/group.py",
+      "sha256": "9a75a1b9a533c4105b025300adfe32bcfa9c349a874c0e5c77cda600bbe06fbd"
+    },
+    {
+      "blob": "1d1aa3e5cbdda243d82a2be95b04d9c0d068f972",
+      "bytes": 1096,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": "qualification/open-linux-graphics-whole-frame/README.md",
+      "sha256": "8a7ec01ddb6f5866ceb82db8b496a39df1f41b77d4594393a8ece0a4aaf08f11"
+    },
+    {
+      "blob": "81cb4e6a20476ebb96b94c0eb5e9aa1d87284450",
+      "bytes": 5233,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics-whole-frame/run.py",
+      "sha256": "f40980f60399c4be309f3479f7d4dba310ccb0de6badb8871a1f65e51b21a3cf"
+    },
+    {
+      "blob": "21d2b85a8c89086495a37b548d66f197588658fc",
+      "bytes": 1081,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_NOTICE",
+      "path": "qualification/open-linux-graphics/LICENSE",
+      "sha256": "d04e3db13a5afe0d6e08fec30b5a0b953f85307b33731784153683d5cd642f9a"
+    },
+    {
+      "blob": "efc4916b41531d181e2c28855eb4a34a8f486215",
+      "bytes": 1616,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": "qualification/open-linux-graphics/README.md",
+      "sha256": "b3554121259874e13c71fa7eb37cdeca4a050a1895ad5d40c206e85a3ecbc9ea"
+    },
+    {
+      "blob": "2bfe2175adb619c333e7d50900188098349c59d4",
+      "bytes": 3239,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics/display.c",
+      "sha256": "e736c17e2f8940511c26c97194d5897d26b55cd2892d6da15096bb3e976b5765"
+    },
+    {
+      "blob": "0e1c142e7aaf2f4f999acd04bcc0330bd4e73730",
+      "bytes": 3545,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics/prepare.sh",
+      "sha256": "78b3a50bd07147491ad0bc4cedbee018d2b121ccf5cd774353dde7b9c8547e87"
+    },
+    {
+      "blob": "55d8385fc253df625c431b15ca855439548985fa",
+      "bytes": 5424,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics/run.py",
+      "sha256": "b9b9dc4640e88a2d24194acc1d39b1d554ac4746538b21c908b42f6d47d5e34c"
+    },
+    {
+      "blob": "f70891ffbdc668be902af9faf36331380d58357f",
+      "bytes": 7473,
+      "head": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/open-linux-graphics/venus.c",
+      "sha256": "c60ae43a116cf330a7b7b3088b7e8f415b110511d6c2f5ad7be1a9b0637eac57"
+    },
+    {
+      "blob": "cf35018f0cae8571efcc48b9c5606413f17afa96",
+      "bytes": 1967,
+      "head": "f05f4cf3a459a47f7a58ddb45ad3be40e570c9f6",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": ".github/workflows/q3-release-consumer.yml",
+      "sha256": "c42a9e1e7976772b8119a3b0364341182d958dccfbc739795410290afa122387"
+    },
+    {
+      "blob": "e0aed73216ee0d6864d633f80d93b16917404295",
+      "bytes": 1086,
+      "head": "f05f4cf3a459a47f7a58ddb45ad3be40e570c9f6",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": "qualification/q3-release-consumer/README.md",
+      "sha256": "164ae64ed33b52e057e622476b515232b05ce809aba171aab97b8a768ae51b3e"
+    },
+    {
+      "blob": "9f4f1e94b59490fe1a185af31075b7ef0f565e47",
+      "bytes": 4847,
+      "head": "f05f4cf3a459a47f7a58ddb45ad3be40e570c9f6",
+      "license_evidence": "MIT_SPDX",
+      "path": "qualification/q3-release-consumer/check.py",
+      "sha256": "f468c2bf92f13c86299741f35223e6f982a547f89e0490c374ab479ccddb3654"
+    },
+    {
+      "blob": "4aa20a5c936116824f3bb8372c7fe572eeca322e",
+      "bytes": 1316,
+      "head": "f05f4cf3a459a47f7a58ddb45ad3be40e570c9f6",
+      "license_evidence": "NO_INDIVIDUAL_MARKING_OBSERVED",
+      "path": "registry/capabilities/stock-virtual-graphics.json",
+      "sha256": "e4ffb7fa93b2e0a02c1b46ca0a65abf92225d3210151c50b09bb5c57013d0e81"
+    }
+  ],
+  "legacy_consumer": "fa87f7e11b1cf9eca4f70b47566f4536a91e4c81",
+  "old_check_sha256": "5cec2dcca8ec7ac05398a527ab713fb8e9a7cf92709cc8c6c0a7d7d54812cc1c",
+  "producer": "145b79bccce7eff85dee287c271db1c7ff872103",
+  "producer_pr": 90,
+  "schema": "q3-disposable-source-union/v1",
+  "scope": "ordinary public stock graphics and offline candidate metadata; no native guest or connected runtime, no merge/release/venue authorization"
+}
