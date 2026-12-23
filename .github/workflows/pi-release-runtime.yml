@@ -1,0 +1,61 @@
+name: Pi release runtime transfer acceptance
+on:
+  push:
+    branches: [rdte/pi-release-runtime-20261223]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  producer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/qemu
+          ref: 9751c62358073580cbf330a4df22077a7c6a407c
+          path: donor
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/keycodemapdb
+          ref: f5772a62ec52591ff6870b7e8ef32482371f22c6
+          path: donor/subprojects/keycodemapdb
+          persist-credentials: false
+      - run: bash experiments/arm/ext4-console/pi-release-runtime-producer.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pi-release-runtime
+          path: runtime/
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pi-release-runtime-producer
+          path: work/evidence/
+          retention-days: 30
+  consumer:
+    needs: producer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        block: [independent-a, independent-b]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash experiments/arm/ext4-console/pi-release-runtime-consumer.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pi-release-runtime-${{ matrix.block }}
+          path: work/consumer/
+          retention-days: 30
