@@ -27,7 +27,7 @@ def capture(backend,order,root,mode):
     with (o/'host.log').open('wb') as log,(o/'serial.log').open('wb') as slog:
         proc=subprocess.Popen(argv,stdout=log,stderr=subprocess.STDOUT)
         try:
-            ss=connect(serial,proc);qs=connect(qmp,proc);sf=ss.makefile('rb');qf=qs.makefile('rwb',buffering=0)
+            ss=connect(serial,proc);qs=connect(qmp,proc);sf=ss.makefile('rb',buffering=0);qf=qs.makefile('rwb',buffering=0)
             qlog.append(json.loads(qf.readline()));require('QMP' in qlog[-1],'QMP greeting')
             def call(name,args=None):
                 req=dict(execute=name,id=len(qlog));req.update({'arguments':args} if args is not None else {})
@@ -58,7 +58,7 @@ def capture(backend,order,root,mode):
                 if line.startswith('PILOT_RETIRED '):retired.append(tuple(map(int,line.split()[1:])))
                 if line=='SCANOUT_END retired 0':done=True;break
                 if line.startswith('SCANOUT_END '):raise ValueError(line)
-            require(done and ready and len(records)==30 and retired==[(r,int(order[r])^k) for r in range(3) for k in range(2)],'incomplete retirement/frame sequence');require(observe(proc,qs,o/'retirement.json',mode=mode)['natural_exit_pass'],'natural host exit gate')
+            require(done and ready and len(records)==30 and retired==[(r,int(order[r])^k) for r in range(3) for k in range(2)],'incomplete retirement/frame sequence');require(observe(proc,qs,o/'retirement.json',mode=mode,serial=ss,serial_log=slog)['natural_exit_pass'],'natural host exit gate')
         finally:
             (o/'records.json').write_text(json.dumps(records,indent=2));(o/'qmp.json').write_text(json.dumps(qlog,indent=2))
             if ss:ss.close()

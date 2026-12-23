@@ -10,8 +10,8 @@ sha256sum -c "$d/source.sha256"
 export LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless
 sed -i '/^ *bash reference\/guest.sh/d' reference/build.sh
 OPT=O2 bash reference/build.sh
-aarch64-linux-gnu-gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only -I/usr/include/libdrm "$d/hos_doe_guest.c"
-cp "$d/hos_doe_guest.c" reference/guest.c
+aarch64-linux-gnu-gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only -I/usr/include/libdrm "$d/hos_rd03_guest.c"
+cp "$d/hos_rd03_guest.c" reference/guest.c
 sed '/^for test in plain android;do/,$d' reference/guest.sh >prepare-guest.sh
 export profile=plain
 bash prepare-guest.sh

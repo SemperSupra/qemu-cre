@@ -1,4 +1,4 @@
-import json,socket,subprocess,sys,tempfile,threading,time,unittest
+import io,json,socket,subprocess,sys,tempfile,threading,time,unittest
 from pathlib import Path
 from hos_observer_control import observe
 class Test(unittest.TestCase):
@@ -30,6 +30,18 @@ class Test(unittest.TestCase):
  def test_timeout(self):
   for mode in ('passive','drain','query'):
    r=self.run_case(mode,True);self.assertFalse(r['natural_exit_pass']);self.assertTrue(any(e['kind']=='natural_exit_timeout' for e in r['events']))
+ def test_serial_witness(self):
+  a,b=socket.socketpair();c,d=socket.socketpair()
+  p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(.12)'])
+  try:
+   d.sendall(b'POWER_OFF_ENTER\n');log=io.BytesIO()
+   with tempfile.TemporaryDirectory() as t:
+    r=observe(p,a,Path(t)/'receipt.json',wait_s=1,mode='passive',serial=c,serial_log=log)
+    self.assertTrue(r['natural_exit_pass']);self.assertEqual(log.getvalue(),b'POWER_OFF_ENTER\n')
+    self.assertTrue(any(x['kind']=='thread_census' for x in r['events']))
+  finally:
+   for sock in (a,b,c,d):sock.close()
+   if p.poll() is None:p.kill();p.wait()
  def test_bad_mode(self):
   with self.assertRaises(ValueError):observe(None,None,None,mode='bad')
 if __name__=='__main__':unittest.main()

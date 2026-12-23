@@ -2,17 +2,38 @@
 import json,select,subprocess,time
 from pathlib import Path
 
-def observe(proc,sock,out,wait_s=15,cleanup_s=5,mode="query"):
+def observe(proc,sock,out,wait_s=15,cleanup_s=5,mode="query",serial=None,serial_log=None):
     if mode not in ("passive","drain","query"):raise ValueError("observer mode")
     if not 0<wait_s<=15 or not 0<cleanup_s<=5:raise ValueError('deadline')
     start=time.monotonic_ns();deadline=start+int(wait_s*1e9);events=[];buf=b'';connected=True
     def add(kind,**data):
         events.append(dict(kind=kind,ns=time.monotonic_ns()-start,**data))
+    tail_size=0
+    if serial is not None:serial.setblocking(False)
+    def drain_serial():
+        nonlocal tail_size
+        if serial is None:return
+        for _ in range(8):
+            try:data=serial.recv(4096)
+            except BlockingIOError:break
+            except OSError as e:add('serial_error',error=type(e).__name__);break
+            if not data:break
+            tail_size+=len(data)
+            if tail_size>262144:add('serial_limit');break
+            serial_log.write(data);serial_log.flush()
+            add('serial_chunk',bytes=len(data))
     def census():
         try:
             status=Path(f'/proc/{proc.pid}/status').read_text()
             fields={v.split(':',1)[0]:v.split(':',1)[1].strip() for v in status.splitlines() if v.startswith(('State:','Threads:'))}
             add('proc_census',fields=fields)
+            threads=[]
+            for task in sorted(Path(f'/proc/{proc.pid}/task').iterdir(),key=lambda x:int(x.name))[:256]:
+                try:
+                    state=next(x for x in (task/'status').read_text().splitlines() if x.startswith('State:'))
+                    threads.append(dict(tid=int(task.name),state=state.split(':',1)[1].strip(),wchan=(task/'wchan').read_text().strip()))
+                except (OSError,StopIteration) as e:threads.append(dict(tid=int(task.name),error=type(e).__name__))
+            add('thread_census',threads=threads)
         except OSError as e:add('proc_census_unavailable',error=type(e).__name__)
     def send_status(tag):
         nonlocal connected
@@ -41,8 +62,10 @@ def observe(proc,sock,out,wait_s=15,cleanup_s=5,mode="query"):
     add('guest_retired_marker_observed',pid=proc.pid,deadline_ns=int(wait_s*1e9),observer_mode=mode);census()
     if mode=='query':send_status('retirement-before')
     while time.monotonic_ns()<deadline:
+        drain_serial()
         code=proc.poll()
         if code is not None:
+            drain_serial()
             add('natural_exit',returncode=code)
             # Drain available shutdown/EOF receipts only; do not extend the exit gate.
             for _ in range(8):
@@ -53,11 +76,13 @@ def observe(proc,sock,out,wait_s=15,cleanup_s=5,mode="query"):
         if mode=='passive':time.sleep(remaining)
         else:receive(remaining)
     else:
+        drain_serial()
         add('natural_exit_timeout',polled_returncode=proc.poll());census()
         send_status('retirement-after-timeout')
         # After the gate is frozen failed, allow a bounded diagnostic read only.
         end=time.monotonic()+.5
         while time.monotonic()<end and connected:
+            drain_serial()
             receive(min(.05,max(0,end-time.monotonic())))
         if proc.poll() is None:
             try:proc.terminate();add('terminate_requested')
