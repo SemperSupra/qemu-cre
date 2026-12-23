@@ -18,7 +18,7 @@
 #include <drm.h>
 #include <drm_mode.h>
 
-static void end(const char *stage,int rc){
+static _Noreturn void end(const char *stage,int rc){
     printf("SCANOUT_END %s %d\n",stage,rc);
     sleep(1);
     reboot(RB_POWER_OFF);
@@ -124,7 +124,7 @@ static int submit(int fd,unsigned e,unsigned sample,uint32_t plane,uint32_t cid,
     int fence=-1;uint64_t token=(uint64_t)sample+1;
     uint32_t objects[2]={plane,cid},counts[2]={2,1},props[3]={fbprop,inprop,outprop};
     uint64_t values[3]={fb,(uint64_t)(int64_t)input,(uintptr_t)&fence};
-    struct drm_mode_atomic a={.flags=DRM_MODE_ATOMIC_NONBLOCK|DRM_MODE_PAGE_FLIP_EVENT,.count_objs=2,.objs_ptr=(uintptr_t)objects,.count_props_ptr=(uintptr_t)counts,.prop_values_ptr=(uintptr_t)props,.user_data=token};
+    struct drm_mode_atomic a={.flags=DRM_MODE_ATOMIC_NONBLOCK|DRM_MODE_PAGE_FLIP_EVENT,.count_objs=2,.objs_ptr=(uintptr_t)objects,.count_props_ptr=(uintptr_t)counts,.props_ptr=(uintptr_t)props,.prop_values_ptr=(uintptr_t)values,.user_data=token};
     if(!no_event(fd))return -1;
     if(input>=0){
         struct sync_file_info in={0};

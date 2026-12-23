@@ -1,4 +1,4 @@
-name: CRE-07 ordinary atomic input fence rejection and recovery
+name: CRE-07 ordinary atomic input fence rejection and recovery R1
 on:
   push:
     branches: [rdte/cre07-rutabaga-context-1222]
@@ -30,6 +30,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: input-fence-cycle-${{ matrix.profile }}
+          name: input-fence-cycle-r1-${{ matrix.profile }}
           path: out/
           retention-days: 7
