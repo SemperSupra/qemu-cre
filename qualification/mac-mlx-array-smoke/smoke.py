@@ -27,7 +27,7 @@ def count_mlx(a, b, device):
 
 def main():
     require(platform.machine() == "arm64", "expected Apple ARM64")
-    require(importlib.metadata.version("mlx") == "0.32.2", "unexpected MLX")
+    require(importlib.metadata.version("mlx") == "0.32.4", "unexpected MLX")
     reference = [(i % 251, (i * 3) % 251, (i * 5) % 251) for i in range(4096)]
     one = list(reference)
     one[0] = (255, 255, 255)
