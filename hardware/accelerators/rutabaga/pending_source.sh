@@ -9,6 +9,7 @@ qemu-system-aarch64 --version | tee out/qemu-version
 sha256sum "$(command -v qemu-system-aarch64)" | tee out/qemu.sha256
 aarch64-linux-gnu-gcc --version | head -1 >out/cc-version
 aarch64-linux-gnu-gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only -I/usr/include/libdrm "$d/pending_source.c"
+aarch64-linux-gnu-gcc -std=gnu11 -Wall -Wextra -Werror -DCRE_VGEM_NO_SYSTEM_HEADER -fsyntax-only -I/usr/include/libdrm "$d/pending_source.c"
 curl --retry 3 -fsSL "https://raw.githubusercontent.com/SemperSupra/agent-dispatch/81919b58a273bff4cdbfdef0e53d28cf8f14189f/reference/guest.sh" -o reference/guest.sh
 grep ' reference/guest.sh$' "$d/source.sha256" | sha256sum -c -
 cp "$d/pending_source.c" reference/guest.c

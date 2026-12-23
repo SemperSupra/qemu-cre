@@ -15,7 +15,24 @@
 #include <string.h>
 #include <drm.h>
 #include <drm_mode.h>
+#include <stddef.h>
+/* Minimal stable Linux vGEM UAPI: include/uapi/drm/vgem_drm.h.
+ * Do not depend on distro libdrm-dev packaging this optional header. */
+struct cre_vgem_attach { uint32_t handle, flags, out_fence, pad; };
+struct cre_vgem_signal { uint32_t fence, flags; };
+#define CRE_VGEM_FENCE_WRITE 1u
+#define CRE_VGEM_FENCE_ATTACH DRM_IOWR(DRM_COMMAND_BASE + 1, struct cre_vgem_attach)
+#define CRE_VGEM_FENCE_SIGNAL DRM_IOW(DRM_COMMAND_BASE + 2, struct cre_vgem_signal)
+_Static_assert(sizeof(struct cre_vgem_attach)==16 && offsetof(struct cre_vgem_attach,flags)==4 && offsetof(struct cre_vgem_attach,out_fence)==8 && offsetof(struct cre_vgem_attach,pad)==12,"attach ABI");
+_Static_assert(sizeof(struct cre_vgem_signal)==8 && offsetof(struct cre_vgem_signal,flags)==4,"signal ABI");
+#if defined(__has_include) && !defined(CRE_VGEM_NO_SYSTEM_HEADER)
+#if __has_include(<vgem_drm.h>)
 #include <vgem_drm.h>
+_Static_assert(sizeof(struct cre_vgem_attach)==sizeof(struct drm_vgem_fence_attach) && offsetof(struct drm_vgem_fence_attach,out_fence)==8,"system attach ABI");
+_Static_assert(sizeof(struct cre_vgem_signal)==sizeof(struct drm_vgem_fence_signal),"system signal ABI");
+_Static_assert(CRE_VGEM_FENCE_WRITE==VGEM_FENCE_WRITE && CRE_VGEM_FENCE_ATTACH==DRM_IOCTL_VGEM_FENCE_ATTACH && CRE_VGEM_FENCE_SIGNAL==DRM_IOCTL_VGEM_FENCE_SIGNAL,"system command ABI");
+#endif
+#endif
 static _Noreturn void finish(const char *state,int rc){
     printf("SOURCE_END %s %d\n",state,rc);sleep(1);reboot(RB_POWER_OFF);for(;;)pause();
 }
@@ -36,7 +53,7 @@ static int observe(int e,const char *label,int fd,int ms,int ready){
 static int run_case(int fd,int e,int hold){
     struct drm_mode_create_dumb b={.width=64,.height=64,.bpp=32};
     struct drm_prime_handle p={.flags=DRM_CLOEXEC|DRM_RDWR,.fd=-1};
-    struct drm_vgem_fence_attach a={.flags=VGEM_FENCE_WRITE};
+    struct cre_vgem_attach a={.flags=CRE_VGEM_FENCE_WRITE};
     struct dma_buf_export_sync_file x={.flags=DMA_BUF_SYNC_READ,.fd=-1};
     int base=-1,pending=-1,dmabuf=-1,attached=0,ret=-1;uint32_t handle=0;
     const char *stage="create";
@@ -62,7 +79,7 @@ static int run_case(int fd,int e,int hold){
     if(close_checked(base)){base=-1;stage="baseline-close";goto done;}
     printf("SOURCE_CLOSE %d BASE %d\n",e,base);base=-1;
     stage="attach";a.handle=handle;
-    errno=0;rc=ioctl(fd,DRM_IOCTL_VGEM_FENCE_ATTACH,&a);err=errno;
+    errno=0;rc=ioctl(fd,CRE_VGEM_FENCE_ATTACH,&a);err=errno;
     printf("VGEM_ATTACH %d %d %d %u\n",e,rc,err,a.out_fence);
     if(rc||!a.out_fence)goto done;
     attached=1;stage="pending-export";x.fd=-1;
@@ -72,8 +89,8 @@ static int run_case(int fd,int e,int hold){
     pending=x.fd;stage="pending-status";
     if(status(e,"PENDING",pending,0)||observe(e,"HELD",pending,hold,0)||status(e,"PRE_SIGNAL",pending,0))goto done;
     stage="explicit-signal";
-    struct drm_vgem_fence_signal sig={.fence=a.out_fence};
-    errno=0;rc=ioctl(fd,DRM_IOCTL_VGEM_FENCE_SIGNAL,&sig);err=errno;
+    struct cre_vgem_signal sig={.fence=a.out_fence};
+    errno=0;rc=ioctl(fd,CRE_VGEM_FENCE_SIGNAL,&sig);err=errno;
     printf("VGEM_SIGNAL %d %d %d %u\n",e,rc,err,sig.fence);
     if(rc)goto done;
     attached=0;stage="completed-status";
@@ -81,7 +98,7 @@ static int run_case(int fd,int e,int hold){
     ret=0;stage="retired";
 done:
     if(attached){
-        struct drm_vgem_fence_signal sig={.fence=a.out_fence};errno=0;int clean=ioctl(fd,DRM_IOCTL_VGEM_FENCE_SIGNAL,&sig);
+        struct cre_vgem_signal sig={.fence=a.out_fence};errno=0;int clean=ioctl(fd,CRE_VGEM_FENCE_SIGNAL,&sig);
         printf("CLEANUP_SIGNAL %d %d %d\n",e,clean,errno);if(clean)ret=-1;
     }
     if(base>=0){int clean=close_checked(base);printf("SOURCE_CLEANUP %d BASE %d\n",e,clean);if(clean)ret=-1;}
