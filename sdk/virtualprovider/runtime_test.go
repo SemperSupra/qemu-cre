@@ -39,7 +39,12 @@ func TestLocalNBD(t *testing.T) {
 	move := func(to State) { t.Helper(); must(Transition(state, to)); t.Log(state, "->", to); state = to }
 	for round := 0; round < 3; round++ {
 		func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			guest := os.Getenv("CRE_TEST_GUEST") == "1"
+			limit := 12 * time.Second
+			if guest {
+				limit = 150 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
 			defer cancel()
 			socket := filepath.Join(dir, fmt.Sprintf("p%d.sock", round))
 			must(LocalEndpoint(socket))
@@ -107,7 +112,11 @@ func TestLocalNBD(t *testing.T) {
 				t.Fatalf("readiness %v %s", e, out)
 			}
 			move(Ready)
+			value := byte(0x51 + round)
 			client := exec.CommandContext(ctx, "qemu-io", "-f", "raw", uri)
+			if guest {
+				client = exec.CommandContext(ctx, "qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-m", "768", "-no-reboot", "-display", "none", "-serial", "stdio", "-monitor", "none", "-nodefaults", "-nic", "none", "-kernel", os.Getenv("CRE_KERNEL"), "-initrd", os.Getenv("CRE_INITRD"), "-append", fmt.Sprintf("console=ttyS0 rdinit=/init panic=1 cre_round=%d", round), "-blockdev", "driver=nbd,server.type=unix,server.path="+socket+",node-name=disk", "-device", "virtio-blk-pci,drive=disk")
+			}
 			var report bytes.Buffer
 			client.Stdout = &report
 			client.Stderr = &report
@@ -121,19 +130,23 @@ func TestLocalNBD(t *testing.T) {
 					client.Wait()
 				}
 			}()
-			value := byte(0x51 + round)
-			_, e = fmt.Fprintf(in, "write -P 0x%x 0 4096\nflush\n", value)
-			must(e)
+			if !guest {
+				_, e = fmt.Fprintf(in, "write -P 0x%x 0 4096\nflush\n", value)
+				must(e)
+			}
 			expected := bytes.Repeat([]byte{value}, 4096)
 			match := func() bool {
 				b, e := os.ReadFile(disk)
 				must(e)
 				return len(b) == 1048576 && bytes.Equal(b[:4096], expected) && bytes.Equal(b[4096:], make([]byte, len(b)-4096))
 			}
-			until = time.Now().Add(4 * time.Second)
+			until = time.Now().Add(limit - 2*time.Second)
 			for !match() {
 				if time.Now().After(until) {
-					t.Fatal("no backing effect")
+					client.Process.Kill()
+					client.Wait()
+					done = true
+					t.Fatalf("no backing effect: %s", report.String())
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -142,9 +155,14 @@ func TestLocalNBD(t *testing.T) {
 			must(in.Close())
 			e = client.Wait()
 			done = true
-			if e != nil || !bytes.Contains(report.Bytes(), []byte("wrote 4096/4096")) {
+			marker := "wrote 4096/4096"
+			if guest {
+				marker = fmt.Sprintf("CRE_SDK_GUEST_PASS round=%d", round)
+			}
+			if e != nil || !bytes.Contains(report.Bytes(), []byte(marker)) || bytes.Contains(report.Bytes(), []byte("CRE_GUEST_FAIL")) {
 				t.Fatalf("client %v %s", e, report.String())
 			}
+			t.Logf("witness %s, backing byte=%02x, 4096 bytes and unchanged tail", marker, value)
 			must(provider.Process.Signal(syscall.SIGTERM))
 			e = provider.Wait()
 			waited = true

@@ -1,0 +1,92 @@
+name: SDK guest NBD persistence
+on:
+  push:
+    branches: ['rdte/sdk-guest-r1']
+permissions:
+  contents: read
+jobs:
+  guest:
+    strategy:
+      fail-fast: false
+      matrix:
+        replicate: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Disposable two-boot fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils busybox-static cpio zstd
+          qemu-system-x86_64 --version
+          qemu-storage-daemon --version
+          d="$(mktemp -d)"
+          pid=
+          trap 'if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf "$d"' EXIT
+          kernel="$(uname -r)"
+          echo "Guest kernel candidate: $kernel"
+          sudo cp "/boot/vmlinuz-$kernel" "$d/kernel"
+          sudo chown "$(id -u):$(id -g)" "$d/kernel"
+          root="$d/root"
+          mkdir -p "$root"/{bin,dev,proc,sys,modules}
+          cp /bin/busybox "$root/bin/busybox"
+          ln -s busybox "$root/bin/sh"
+          { modprobe --show-depends virtio_pci; modprobe --show-depends virtio_blk; } | awk '$1=="insmod" && !seen[$2]++ {print $2}' > "$d/modules"
+          : > "$root/modules/load"
+          i=0
+          while IFS= read -r module; do
+            i=$((i+1))
+            dst="$root/modules/$i.ko"
+            case "$module" in
+              *.zst) zstd -q -d "$module" -o "$dst";;
+              *.xz) xz -dc "$module" > "$dst";;
+              *.gz) gzip -dc "$module" > "$dst";;
+              *) cp "$module" "$dst";;
+            esac
+            echo "/bin/busybox insmod /modules/$i.ko || exit 1" >> "$root/modules/load"
+          done < "$d/modules"
+          cat > "$root/init" <<'GUEST'
+          #!/bin/sh
+          b=/bin/busybox
+          fail() { echo CRE_GUEST_FAIL; "$b" reboot -f; exit 1; }
+          "$b" mount -t proc proc /proc || fail
+          "$b" mount -t sysfs sys /sys || fail
+          "$b" mount -t devtmpfs dev /dev || fail
+          /bin/sh /modules/load || fail
+          i=0
+          while [ ! -b /dev/vda ] && [ "$i" -lt 30 ]; do "$b" sleep 1; i=$((i+1)); done
+          [ -b /dev/vda ] || fail
+          case "$("$b" cat /proc/cmdline)" in
+            *cre_round=0*) prev='\000'; new='\121'; round=0;;
+            *cre_round=2*) prev='\121'; new='\123'; round=2;;
+            *) fail;;
+          esac
+          "$b" dd if=/dev/zero bs=4096 count=1 | "$b" tr '\000' "$prev" >/prior || fail
+          "$b" dd if=/dev/vda of=/before bs=4096 count=1 || fail
+          "$b" cmp /prior /before || fail
+          "$b" dd if=/dev/zero bs=4096 count=1 | "$b" tr '\000' "$new" >/expected || fail
+          "$b" dd if=/expected of=/dev/vda bs=4096 count=1 || fail
+          "$b" sync || fail
+          "$b" dd if=/dev/vda of=/observed bs=4096 count=1 || fail
+          "$b" cmp /expected /observed || fail
+          echo "CRE_SDK_GUEST_PASS round=$round"
+          "$b" reboot -f
+          GUEST
+          chmod +x "$root/init"
+          (cd "$root"; find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -1) > "$d/initrd"
+          sha256sum "$d/kernel" "$d/initrd"
+          export CRE_KERNEL="$d/kernel" CRE_INITRD="$d/initrd" CRE_TEST_NBD=1
+          cd sdk/virtualprovider
+          go version
+          qemu-nbd --version
+          go test -race -v -count=1 -timeout=60s contract.go runtime_test.go | tee "$d/control.log"
+          grep -q '^--- PASS: TestLocalNBD' "$d/control.log"
+          CRE_TEST_GUEST=1 go test -race -v -count=1 -timeout=360s contract.go runtime_test.go | tee "$d/guest.log"
+          grep -q '^--- PASS: TestLocalNBD' "$d/guest.log"
+          grep -q 'witness CRE_SDK_GUEST_PASS round=0' "$d/guest.log"
+          grep -q 'witness CRE_SDK_GUEST_PASS round=2' "$d/guest.log"
