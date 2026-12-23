@@ -1,0 +1,30 @@
+{
+  "schema": "cre.capability/v1",
+  "id": "cre.evidence.stock-virtual-graphics",
+  "workstream": "CRE-07",
+  "product": "instrumented-runtime",
+  "kind": "evidence",
+  "interface": "cre.stock-graphics.receipt/1",
+  "availability": "not-connected",
+  "qualification": "candidate",
+  "classification": "public-synthetic",
+  "description": "Offline candidate source and evidence declaration for stock Linux VirtIO/VirGL visual witnesses.",
+  "scope": "External public stock virtual graphics evidence only. PR 90 reviewed producer successor and actual stock virtual graphics run; candidate only, not a connected runtime, effect admission, target hardware, Venus, performance, or qualification promotion.",
+  "sources": [
+    {
+      "repository": "SemperSupra/qemu-cre",
+      "commit": "145b79bccce7eff85dee287c271db1c7ff872103",
+      "pull_request": 90
+    }
+  ],
+  "evidence": [
+    {
+      "url": "https://github.com/SemperSupra/qemu-cre/actions/runs/51253067894",
+      "claim": "Reviewed successor public run; two stock native virtual graphics blocks and two shape and subprocess contract jobs. Candidate only, not live connection."
+    },
+    {
+      "url": "https://github.com/SemperSupra/qemu-cre/pull/90",
+      "claim": "Exact reviewed-successor candidate, no release acceptance from metadata."
+    }
+  ]
+}

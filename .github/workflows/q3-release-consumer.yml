@@ -1,0 +1,46 @@
+name: Scoped stock graphics candidate consumer
+on:
+  pull_request:
+    paths:
+      - 'registry/capabilities/stock-virtual-graphics.json'
+      - 'qualification/q3-release-consumer/**'
+      - '.github/workflows/q3-release-consumer.yml'
+permissions:
+  contents: read
+jobs:
+  consumer:
+    name: Offline real crectl consumer (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Build and verify existing consumer
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+          MODE: ${{ matrix.mode }}
+        run: |
+          mkdir -p evidence
+          go test -count=1 ./... > evidence/go-test.txt
+          go build -o /tmp/crectl-q3 ./cmd/crectl
+          /tmp/crectl-q3 validate registry/capabilities > evidence/registry.txt
+          sha256sum registry/capabilities/stock-virtual-graphics.json qualification/q3-release-consumer/check.py > evidence/source-sha256.txt
+          if [ "$MODE" = optimized ]; then
+            python3 -O qualification/q3-release-consumer/check.py registry/capabilities/stock-virtual-graphics.json /tmp/crectl-q3 > evidence/receipt.json
+          else
+            python3 qualification/q3-release-consumer/check.py registry/capabilities/stock-virtual-graphics.json /tmp/crectl-q3 > evidence/receipt.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: q3-release-consumer-${{ matrix.mode }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
