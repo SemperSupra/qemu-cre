@@ -1,0 +1,36 @@
+name: Ordinary Vulkan held-out DOE and Mac shader pilot BATCH-ALLOC-07
+on:
+  pull_request:
+    paths:
+      - qualification/batch-alloc-07/**
+      - .github/workflows/batch-alloc-07.yml
+permissions:
+  contents: read
+jobs:
+  experiment:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
+        stratum: [x86, arm, mac]
+        exclude:
+          - {stratum: mac, block: 5}
+          - {stratum: mac, block: 6}
+          - {stratum: mac, block: 7}
+          - {stratum: mac, block: 8}
+        include:
+          - {stratum: x86, runner: ubuntu-24.04}
+          - {stratum: arm, runner: ubuntu-24.04-arm}
+          - {stratum: mac, runner: macos-26}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: python3 qualification/batch-alloc-07/group.py --block ${{ matrix.block }} --suite validation --stratum ${{ matrix.stratum }} --out "$RUNNER_TEMP/batch-alloc-07"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: doe-validation-${{ matrix.stratum }}-block-${{ matrix.block }}
+          path: ${{ runner.temp }}/batch-alloc-07
+          retention-days: 7
