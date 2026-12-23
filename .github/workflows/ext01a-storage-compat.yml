@@ -1,0 +1,74 @@
+name: Synthetic encrypted block compatibility
+on:
+  push:
+    branches: ['rdte/ext01a-storage-compat']
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [native, qsd-nbd]
+    steps:
+      - name: Install distribution QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-common
+          qemu-img --version
+          qemu-io --version
+          if command -v qemu-storage-daemon; then qemu-storage-daemon --version; fi
+      - name: Synthetic write, flush and persistent read
+        shell: bash
+        env:
+          PROVIDER: ${{ matrix.provider }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d)"
+          daemon_pid=
+          cleanup() {
+            if [[ -n "$daemon_pid" ]]; then
+              kill "$daemon_pid" 2>/dev/null || true
+              wait "$daemon_pid" || true
+            fi
+            rm -rf -- "$dir"
+          }
+          trap cleanup EXIT
+          openssl rand -hex 32 > "$dir/key"
+          openssl rand -hex 32 > "$dir/wrong"
+          secret="secret,id=fixturekey,file=$dir/key"
+          disk="$dir/disk.luks"
+          native="driver=luks,file.driver=file,file.filename=$disk,key-secret=fixturekey"
+          qemu-img create --object "$secret" -f luks -o key-secret=fixturekey "$disk" 8M
+          if [[ "$PROVIDER" == native ]]; then
+            qemu-io --object "$secret" --image-opts -c 'write -P 0x5a 0 4096' -c 'write -P 0xa5 4194304 4096' -c flush "$native"
+          else
+            qemu-storage-daemon --object "$secret" \
+              --blockdev "driver=file,node-name=storage,filename=$disk" \
+              --blockdev "driver=luks,node-name=crypt,file=storage,key-secret=fixturekey" \
+              --nbd-server "addr.type=unix,addr.path=$dir/nbd.sock" \
+              --export 'type=nbd,id=exp,node-name=crypt,name=fixture,writable=on' &
+            daemon_pid=$!
+            for i in {1..100}; do
+              [[ -S "$dir/nbd.sock" ]] && break
+              kill -0 "$daemon_pid"
+              sleep .1
+            done
+            [[ -S "$dir/nbd.sock" ]]
+            nbd="driver=nbd,server.type=unix,server.path=$dir/nbd.sock,export=fixture"
+            qemu-io --image-opts -c 'write -P 0x5a 0 4096' -c 'write -P 0xa5 4194304 4096' -c flush "$nbd"
+            qemu-io --image-opts -c 'read -P 0x5a 0 4096' -c 'read -P 0xa5 4194304 4096' "$nbd"
+            kill "$daemon_pid"
+            wait "$daemon_pid" || true
+            daemon_pid=
+          fi
+          qemu-io --object "$secret" --image-opts -c 'read -P 0x5a 0 4096' -c 'read -P 0xa5 4194304 4096' "$native"
+          if qemu-io --object "secret,id=fixturekey,file=$dir/wrong" --image-opts -c 'read 0 4096' "$native" > "$dir/wrong.log" 2>&1; then
+            echo 'Unexpected wrong-key acceptance' >&2
+            exit 1
+          fi
+          echo "PASS: $PROVIDER synthetic block compatibility and reopen; wrong test key rejected"
+          echo "Scope: host block I/O only; no guest boot, migration, cryptographic assurance or performance qualification."
