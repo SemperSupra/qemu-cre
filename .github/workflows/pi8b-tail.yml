@@ -1,7 +1,7 @@
-name: Pi R3 cold warm direct and guest-driver effects
+name: Pi configured guest I2C effect successor
 on:
   push:
-    branches: [rdte/pi8b-r3-guest-20261223]
+    branches: [rdte/pi-guest-i2c-configured-20261223]
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        order: [warm-first, direct-first, cold-first, guest]
+        order: [guest]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -50,6 +50,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pi8b-r3-${{ matrix.order }}
+          name: pi-guest-i2c-configured
           path: work/evidence/
           retention-days: 30

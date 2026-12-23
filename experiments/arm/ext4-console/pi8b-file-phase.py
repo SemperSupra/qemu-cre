@@ -65,6 +65,29 @@ pins["host"]=dict(cpu_count=os.cpu_count(),clock_ticks=os.sysconf("SC_CLK_TCK"),
 (OUT/"inputs.json").write_text(json.dumps(pins,indent=2))
 orig=digest(Path("board.dtb").read_bytes())
 check(orig=="f8c5188a8e16ed64455491898fc9292f5a95e849e7e9909856c4198ff1b38a01","base tree")
+if os.environ.get("PI_TAIL_ORDER") == "guest":
+    # Separate configured guest candidate, not an unchanged stock DT.
+    dt=Path("board.dtb")
+    def fdt(*args):
+        return subprocess.run(["fdtget",*args],capture_output=True,text=True)
+    loc=fdt("-t","s",str(dt),"/aliases","i2c1")
+    change={"baseline_sha256":orig,"alias":loc.stdout.strip(),"state":"unavailable"}
+    if loc.returncode==0 and loc.stdout.strip().startswith("/soc/"):
+        node=loc.stdout.strip()
+        compatible=fdt("-t","s",str(dt),node,"compatible")
+        status=fdt("-t","s",str(dt),node,"status")
+        change.update(compatible=compatible.stdout.strip(),old_status=status.stdout.strip())
+        if compatible.returncode==0 and "bcm2835-i2c" in compatible.stdout:
+            if status.returncode==0 and status.stdout.strip()=="disabled":
+                subprocess.run(["fdtput","-t","s",str(dt),node,"status","okay"],check=True)
+                change["state"]="enabled"
+            else:
+                change["state"]="already-enabled-or-default"
+    orig=digest(dt.read_bytes())
+    change["configured_sha256"]=orig
+    pins["guest_dt"]=change
+    (OUT/"inputs.json").write_text(json.dumps(pins,indent=2))
+    (OUT/"guest-dt.json").write_text(json.dumps(change,indent=2))
 os.environ.update(CRE_SDIO="1",CRE_FAULT="normal")
 d=OUT/mode
 cmd=args_for(board,"original")

@@ -156,7 +156,7 @@ if test -L /sys/bus/sdio/devices/mmc1:1234:1/driver; then echo "CRE_BOUND $(read
 # Disposable synthetic guest: capability-first; do not claim absent hardware.
 if test "$(cat /etc/cre-read-order)" = guest; then
   echo CRE_GUEST_PROBE_BEGIN
-  cat /proc/interrupts | sed 's/^/CRE_GUEST_IRQ_BEFORE /'
+  while IFS= read -r line; do printf 'CRE_GUEST_IRQ_BEFORE %s\n' "$line"; done < /proc/interrupts
   found=0
   for a in /sys/class/i2c-adapter/i2c-*; do
     test -e "$a" || continue
@@ -179,7 +179,7 @@ if test "$(cat /etc/cre-read-order)" = guest; then
   done
   echo "CRE_GUEST_I2C_READ_COUNT $found"
   for d in /sys/class/dma/* /sys/bus/platform/drivers/*dma*; do test ! -e "$d" || echo "CRE_GUEST_DMA $d"; done
-  cat /proc/interrupts | sed 's/^/CRE_GUEST_IRQ_AFTER /'
+  while IFS= read -r line; do printf 'CRE_GUEST_IRQ_AFTER %s\n' "$line"; done < /proc/interrupts
   echo CRE_GUEST_PROBE_END
 fi
 
