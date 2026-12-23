@@ -1,0 +1,23 @@
+name: Virtual provider local NBD runtime
+on:
+  push:
+    branches: ['rdte/sdk-runtime-nbd-r1']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils
+          go version
+          qemu-nbd --version
+          cd sdk/virtualprovider
+          CRE_TEST_NBD=1 go test -race -v -count=2 -timeout=90s contract.go contract_test.go runtime_test.go | tee "$RUNNER_TEMP/nbd.log"
+          test "$(grep -c '^--- PASS: TestLocalNBD' "$RUNNER_TEMP/nbd.log")" = 2
