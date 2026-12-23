@@ -1,7 +1,7 @@
 name: REL-PIN-01 Debian QEMU guest
 on:
   push:
-    branches: ['rdte/rel-pin-01-guest']
+    branches: ['rdte/rel-pin-01-guest', 'rdte/sdk-retirement-r1']
 permissions:
   contents: read
 jobs:

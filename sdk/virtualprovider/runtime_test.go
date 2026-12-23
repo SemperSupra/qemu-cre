@@ -6,6 +6,7 @@ package virtualprovider
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -35,6 +36,8 @@ func TestLocalNBD(t *testing.T) {
 	defer os.RemoveAll(dir)
 	disk := filepath.Join(dir, "disk.raw")
 	must(os.WriteFile(disk, make([]byte, 1048576), 0600))
+	session := filepath.Base(dir)
+	t.Logf("session=%s guest=%t", session, os.Getenv("CRE_TEST_GUEST") == "1")
 	state := Stopped
 	move := func(to State) { t.Helper(); must(Transition(state, to)); t.Log(state, "->", to); state = to }
 	for round := 0; round < 3; round++ {
@@ -71,9 +74,35 @@ func TestLocalNBD(t *testing.T) {
 					c.Close()
 					t.Fatal("retired provider still accepts connections")
 				}
+				// A failed open can leave a stale socket in our private temp directory.
+				// Attribute that removal to the fixture, never to the provider.
+				if round == 1 && errors.Is(e, syscall.ECONNREFUSED) {
+					if provider.ProcessState == nil || !provider.ProcessState.Exited() || provider.ProcessState.ExitCode() <= 0 {
+						t.Fatal("missing failed-open exit")
+					}
+					info, err := os.Lstat(socket)
+					must(err)
+					if info.Mode()&os.ModeSocket == 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+						t.Fatal("unexpected failed-open endpoint")
+					}
+					t.Logf("session=%s round=1 stale=ECONNREFUSED owned-socket=true cleanup=fixture", session)
+					must(os.Remove(socket))
+					c, e = net.DialTimeout("unix", socket, 200*time.Millisecond)
+					if e == nil {
+						c.Close()
+						t.Fatal("endpoint still accepts after cleanup")
+					}
+				}
+				if !errors.Is(e, syscall.ENOENT) {
+					t.Fatalf("ambiguous endpoint retirement: %v", e)
+				}
+				if _, err := os.Lstat(socket); !errors.Is(err, syscall.ENOENT) {
+					t.Fatalf("socket path remains or is inaccessible: %v", err)
+				}
 				if provider.ProcessState == nil || !provider.ProcessState.Exited() {
 					t.Fatal("no normal exit observation")
 				}
+				t.Logf("session=%s round=%d exit=%d dial=ENOENT lstat=ENOENT", session, round, provider.ProcessState.ExitCode())
 			}
 			if round == 1 {
 				e := provider.Wait()
@@ -81,6 +110,7 @@ func TestLocalNBD(t *testing.T) {
 				if e == nil || ctx.Err() != nil || !bytes.Contains(diag.Bytes(), []byte("disk.raw.absent")) {
 					t.Fatalf("missing disk control: %v %s", e, diag.String())
 				}
+				t.Logf("session=%s round=1 missing-media=true", session)
 				move(Failed)
 				offline()
 				move(Stopped)
@@ -112,6 +142,20 @@ func TestLocalNBD(t *testing.T) {
 				t.Fatalf("readiness %v %s", e, out)
 			}
 			move(Ready)
+			before, err := os.ReadFile(disk)
+			must(err)
+			deny := exec.CommandContext(ctx, "qemu-io", "-r", "-f", "raw", "-c", "write -P 0xa5 4096 4096", uri)
+			deny.Env = append(os.Environ(), "LC_ALL=C")
+			out, err := deny.CombinedOutput()
+			if err == nil || ctx.Err() != nil || !bytes.Equal(bytes.TrimSpace(out), []byte("qemu-io: Block node is read-only")) {
+				t.Fatalf("read-only control: %v %s", err, out)
+			}
+			after, err := os.ReadFile(disk)
+			must(err)
+			if !bytes.Equal(before, after) {
+				t.Fatal("read-only probe changed backing")
+			}
+			t.Logf("session=%s round=%d client=read-only unchanged=true diagnostic=%q", session, round, out)
 			value := byte(0x51 + round)
 			client := exec.CommandContext(ctx, "qemu-io", "-f", "raw", uri)
 			if guest {
