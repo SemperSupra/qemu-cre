@@ -1,7 +1,7 @@
-name: CRE-07 HOS RD-03 shutdown boundary diagnosis
+name: CRE-07 HOS RD-03-REPL recurrence boundary diagnosis
 on:
   push:
-    branches: [rdte/hos-retirement-boundary-20261223]
+    branches: [rdte/hos-retirement-boundary-repl-20261223]
     paths:
       - 'hardware/accelerators/rutabaga/hos_observer_control*'
       - 'hardware/accelerators/rutabaga/test_hos_observer_control.py'
@@ -30,6 +30,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: hos-rd03-boundary-block-${{ matrix.block }}
+          name: hos-rd03-repl-boundary-block-${{ matrix.block }}
           path: out/
           retention-days: 7
