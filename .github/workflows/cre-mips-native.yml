@@ -1,0 +1,179 @@
+name: CRE R2 native MIPS TCG memory sensor (public synthetic)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cre-mips-native.yml'
+      - 'qualification/fixtures/rdte/cre-mips/**'
+      - 'qualification/fixtures/rdte/quest3/vendor/qemu-8.2.2/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cre-mips-native.yml'
+      - 'qualification/fixtures/rdte/cre-mips/**'
+      - 'qualification/fixtures/rdte/quest3/vendor/qemu-8.2.2/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout owned public candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Original QEMU GPL header, plugin ABI and synthetic negative oracle
+        run: |
+          set -euo pipefail
+          BASE=qualification/fixtures/rdte
+          test "$(git hash-object "$BASE/quest3/vendor/qemu-8.2.2/qemu-plugin.h")" = 4daab6efd291214fab935ee3d44fad95f28152ee
+          test "$(git hash-object "$BASE/cre-mips/mips_tcg_plugin.c")" = b6770663fa441c2a34629ca2970b30b6bbfd9bcf
+          test "$(git hash-object "$BASE/cre-mips/mips_tcg_vantage.py")" = 93904b42a226765c05bf2f6dfa5bd216d6c3d39a
+          python3 -m py_compile "$BASE/cre-mips/mips_tcg_vantage.py"
+          python3 "$BASE/cre-mips/mips_tcg_vantage.py" selftest
+          cc -O2 -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden -std=gnu11 "$BASE/cre-mips/mips_tcg_plugin.c" -o /tmp/libcre_mips_tcg_contract.so
+          nm -D /tmp/libcre_mips_tcg_contract.so | grep -E ' (qemu_plugin_version|qemu_plugin_install)$'
+  native-mips-tcg:
+    needs: source-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact candidate without credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install public source build and independent MIPS/GDB tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential ninja-build meson python3-venv pkg-config libglib2.0-dev libpixman-1-dev binutils-mips-linux-gnu gdb-multiarch curl xz-utils ca-certificates
+      - name: Source-build exact QEMU 8.2.2 with Linux-user plugins enabled
+        timeout-minutes: 24
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p .scratch/cre-mips-source
+          curl --proto '=https' --tlsv1.2 --fail --location --retry 2 --connect-timeout 20 --max-time 180 'https://download.qemu.org/qemu-8.2.2.tar.xz' --output .scratch/cre-mips-source/qemu-8.2.2.tar.xz
+          test "$(stat -c '%s' .scratch/cre-mips-source/qemu-8.2.2.tar.xz)" -eq 129398020
+          echo '847346c1b82c1a54b2c38f6edbd85549edeb17430b7d4d3da12620e2962bc4f3  .scratch/cre-mips-source/qemu-8.2.2.tar.xz' | sha256sum --check
+          tar --extract --xz --file .scratch/cre-mips-source/qemu-8.2.2.tar.xz --directory .scratch/cre-mips-source --no-same-owner
+          cd .scratch/cre-mips-source/qemu-8.2.2
+          ./configure --target-list=mips-linux-user,mipsel-linux-user --enable-plugins --disable-system --disable-docs --disable-tools --disable-guest-agent --disable-sdl --disable-gtk --disable-werror
+          ninja -C build -j 2 qemu-mips qemu-mipsel
+          test -x build/qemu-mips
+          test -x build/qemu-mipsel
+          build/qemu-mips --version
+          test "$(build/qemu-mips --version | head -n 1 | grep -c '8.2.2')" -eq 1
+          printf 'CRE_R2_QEMU822_MIPS_PLUGIN_BUILD_PASS\n'
+      - name: Native QEMU/GDB/TCG cross-vantage and wrong-binding/endian tests
+        run: |
+          set -euo pipefail
+          umask 077
+          export PATH="$GITHUB_WORKSPACE/.scratch/cre-mips-source/qemu-8.2.2/build:$PATH"
+          test "$(command -v qemu-mips)" = "$GITHUB_WORKSPACE/.scratch/cre-mips-source/qemu-8.2.2/build/qemu-mips"
+          mkdir -p .scratch/cre-mips-tcg
+          python3 qualification/fixtures/rdte/cre-mips/mips_tcg_vantage.py native --receipt .scratch/cre-mips-tcg/receipt.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('.scratch/cre-mips-tcg/receipt.json').read_text())
+          assert r['status']=='EXECUTED_PASSED'
+          assert r['claimCeiling']=='NATIVE_PUBLIC_SYNTHETIC_MIPS_TCG_MEMORY_GDB_ONLY'
+          assert r['sameProcessGdbEntryMatchesStatic'] and r['badEntryBindingRefused']
+          assert r['wrongEndianRefused'] and r['qemuProcessRetired']
+          assert r['tcg']['entry_executions']==1
+          assert r['tcg']['successful_word_loads']==1 and r['tcg']['successful_word_stores']==1
+          assert not r['originalFritzBinaryExecuted'] and not r['creTraceRmiConnected'] and not r['nativeMeshMembership']
+          assert r['mutationAuthority']=='NONE'
+          print('CRE_R2_MIPS_NATIVE_SYNTHETIC_CANDIDATE_PASS')
+          PY
+      - name: Emit bounded synthetic failure code without traces
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path(".scratch/cre-mips-tcg/receipt.json")
+          if not p.exists():
+              print("CRE_R2_DIAGNOSTIC=RECEIPT_ABSENT")
+          else:
+              d=json.loads(p.read_text())
+              print("CRE_R2_DIAGNOSTIC="+json.dumps({k:d.get(k,"UNKNOWN") for k in ("status","errorClass","failureCode","claimCeiling")},sort_keys=True))
+          PY
+      - name: Preserve bounded derived receipt only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cre-r2-mips-tcg-synthetic
+          path: .scratch/cre-mips-tcg/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Retire source build and receipt scratch
+        if: always()
+        run: rm -rf .scratch/cre-mips-source .scratch/cre-mips-tcg
+
+  independent-receipt-readback:
+    needs: native-mips-tcg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Acquire original public native artifact from this workflow run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cre-r2-mips-tcg-synthetic
+          path: .readback
+      - name: Independently refuse inconsistent or fabricated receipt claims
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import copy, hashlib, json, re
+          p=Path('.readback/receipt.json')
+          blob=p.read_bytes()
+          assert 64 < len(blob) < 8192, 'RECEIPT_SIZE'
+          v=json.loads(blob)
+          def admit(d):
+              expected={'schema','status','claimCeiling','sourceKind','sourceSha256','binarySha256','pluginSha256','headerGitBlob','arch','cpuModel','pluginTransport','staticOracle','sameProcessGdbEntryMatchesStatic','tcg','badEntryBindingRefused','wrongEndianRefused','qemuProcessRetired','privateUnixGdbSocket','originalFritzBinaryExecuted','creTraceRmiConnected','nativeMeshMembership','mutationAuthority','onlyBoundedDerivedReceipt'}
+              if type(d) is not dict or set(d)!=expected: raise ValueError('ENVELOPE')
+              fixed={'schema':'cre.public.mips-tcg-cross-vantage/1',
+                     'status':'EXECUTED_PASSED',
+                     'claimCeiling':'NATIVE_PUBLIC_SYNTHETIC_MIPS_TCG_MEMORY_GDB_ONLY',
+                     'sourceKind':'NEW_SYNTHETIC_ASSEMBLY',
+                     'headerGitBlob':'4daab6efd291214fab935ee3d44fad95f28152ee',
+                     'arch':'ELF32_BE_MIPS32R2',
+                     'cpuModel':'QEMU_24KEc_NOT_PHYSICAL_PARITY',
+                     'pluginTransport':'QEMU_PLUGIN_LINUX_USER_ENV',
+                     'staticOracle':'mips-linux-gnu-nm',
+                     'mutationAuthority':'NONE'}
+              for key,value in fixed.items():
+                  if d.get(key)!=value: raise ValueError('SCOPE_'+key)
+              for key in ('sourceSha256','binarySha256','pluginSha256'):
+                  if type(d.get(key)) is not str or re.fullmatch('[a-f0-9]{64}',d[key]) is None: raise ValueError('SHA_'+key)
+              for key in ('sameProcessGdbEntryMatchesStatic','badEntryBindingRefused','wrongEndianRefused','qemuProcessRetired','privateUnixGdbSocket','onlyBoundedDerivedReceipt'):
+                  if d.get(key) is not True: raise ValueError('POSITIVE_'+key)
+              for key in ('originalFritzBinaryExecuted','creTraceRmiConnected','nativeMeshMembership'):
+                  if d.get(key) is not False: raise ValueError('LIMIT_'+key)
+              t=d.get('tcg')
+              names={'schema','scope','translated_tbs','translated_insns','executed_tbs','executed_insns','entry_executions','successful_word_loads','successful_word_stores'}
+              if type(t) is not dict or set(t)!=names: raise ValueError('TCG_ENVELOPE')
+              if t['schema']!='cre.public.mips-tcg-memory/1' or t['scope']!='synthetic MIPS BE userspace TCG': raise ValueError('TCG_SCOPE')
+              for key in ('translated_tbs','translated_insns','executed_tbs','executed_insns'):
+                  if type(t[key]) is not int or not (0 < t[key] < 2**63): raise ValueError('TCG_METRIC_'+key)
+              for key in ('entry_executions','successful_word_loads','successful_word_stores'):
+                  if type(t[key]) is not int or t[key] != 1: raise ValueError('TCG_ORACLE_'+key)
+              return True
+          assert admit(v)
+          variants=[]
+          for key,value in [('status','EXECUTED_FAILED'),('claimCeiling','HARDWARE_PROVEN'),('sameProcessGdbEntryMatchesStatic',False),('badEntryBindingRefused',False),('wrongEndianRefused',False),('qemuProcessRetired',False),('originalFritzBinaryExecuted',True),('creTraceRmiConnected',True),('nativeMeshMembership',True),('mutationAuthority','UNRESTRICTED')]:
+              d=copy.deepcopy(v);d[key]=value;variants.append(d)
+          d=copy.deepcopy(v);d['tcg']['successful_word_loads']=0;variants.append(d)
+          d=copy.deepcopy(v);d['tcg']['entry_executions']=0;variants.append(d)
+          d=copy.deepcopy(v);d['unverified_private_trace']='/hidden';variants.append(d)
+          for d in variants:
+              try: admit(d)
+              except ValueError: continue
+              raise AssertionError('MUTATION_FALSE_ACCEPT')
+          print('CRE_R2_INDEPENDENT_RECEIPT_PASS mutations_refused=%d receipt_sha256=%s' %
+                (len(variants), hashlib.sha256(blob).hexdigest()))
+          PY
