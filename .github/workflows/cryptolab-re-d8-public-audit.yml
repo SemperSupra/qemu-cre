@@ -1,0 +1,82 @@
+name: Public prior archive independent audit
+on:
+  pull_request:
+    paths: ['.github/workflows/cryptolab-re-d8-public-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: optimized
+            artifact: 17627074994
+            digest: 983a9039e4310db9ed549367fe2b1e8d70b9441aec75fc8fc2876144c930bcf8
+          - mode: normal
+            artifact: 17627053042
+            digest: 9a899744fc6176aedead15379bf2d14229024e50dabf8657ea9118198c8d4dec
+    steps:
+      - name: Fetch prior public original and independently audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          EXPECTED_SHA: ${{ matrix.digest }}
+          MODE: ${{ matrix.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > original.zip
+          cat > evidence/audit.py <<'PY'
+          import hashlib, json, pathlib, zipfile, os
+          def need(test, reason):
+              if not test: raise ValueError(reason)
+          def sha(x): return hashlib.sha256(x).hexdigest()
+          raw=pathlib.Path("original.zip").read_bytes()
+          need(sha(raw)==os.environ["EXPECTED_SHA"],"outer digest")
+          with zipfile.ZipFile("original.zip") as z:
+              names=z.namelist()
+              need(len(names)==4 and set(names)=={"manifest.sha256","reference.py","report.json","scope.txt"},"members")
+              need(z.testzip() is None,"crc")
+              manifest=[line.split() for line in z.read("manifest.sha256").decode().splitlines()]
+              need(len(manifest)==3 and {p for _,p in manifest}=={"./reference.py","./report.json","./scope.txt"},"manifest coverage")
+              for d,p in manifest: need(sha(z.read(p[2:]))==d,"member digest")
+              need(sha(z.read("reference.py"))=="324f33470ff9e413d0d10e648a70b16a86e94ad2fd36400012a6b8b12e9cd812","source pin")
+              scope=dict(l.split("=",1) for l in z.read("scope.txt").decode().splitlines())
+              need(scope=={"mode":os.environ["MODE"],"run":"51249252733","workflow_sha":"77347716f637216edd324a85eb42ca75f2af084b"},"scope identity")
+              report=json.loads(z.read("report.json"))
+              refs={"sha256":"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7","sha512":"87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"}
+              cases={"known-answer":(bytes([11])*20,b"Hi There"),"modified-public-message":(bytes([11])*20,b"Hi There!"),"modified-public-test-key":(bytes([10])+bytes([11])*19,b"Hi There")}
+              seen=set()
+              for row in report["rows"]:
+                  alg,label=row["algorithm"],row["case"]
+                  need((alg,label) not in seen and alg in refs and label in cases,"unique case")
+                  seen.add((alg,label)); key,msg=cases[label]
+                  h=lambda b:hashlib.new(alg,b).digest()
+                  block=hashlib.new(alg).block_size
+                  k=key.ljust(block,b"\0")
+                  # Independent RFC 2104 composition over public fixture only.
+                  computed=h(bytes(b^0x5c for b in k)+h(bytes(b^0x36 for b in k)+msg)).hex()
+                  need(row["key_hex"]==key.hex() and row["message_hex"]==msg.hex(),"fixture identity")
+                  need(row["python"]==row["openssl"]==computed and row["oracle"]==refs[alg],"raw answers")
+                  expected=label=="known-answer"
+                  need((computed==refs[alg])==expected and row["expect_match"] is expected and row["passed"] is True,"case disposition")
+              need(len(seen)==6 and report["passed"]==6,"coverage")
+              print(json.dumps({"mode":os.environ["MODE"],"artifact":os.environ["ARTIFACT"],"archive_sha256":sha(raw),"members":3,"cases":6,"report_sha256":sha(z.read("report.json"))},sort_keys=True))
+          PY
+          python3 evidence/audit.py > evidence/normal.json
+          python3 -O evidence/audit.py > evidence/optimized.json
+          cmp evidence/normal.json evidence/optimized.json
+          cat evidence/normal.json
+          (cd evidence; sha256sum audit.py normal.json optimized.json > manifest.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: public-audit-${{ matrix.mode }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
