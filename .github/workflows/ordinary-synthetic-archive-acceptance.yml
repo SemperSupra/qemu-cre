@@ -1,0 +1,96 @@
+name: Ordinary synthetic archive acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ordinary-synthetic-archive-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  ordinary-archive:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [normal, optimized]
+    timeout-minutes: 10
+    steps:
+      - name: Evaluate self-generated ordinary fixtures
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ordinary-acceptance"
+          cd "$RUNNER_TEMP/ordinary-acceptance"
+          printf '%s\n' "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" "mode=$MODE" > scope.txt
+          python3 --version > versions.txt
+          cat > acceptance.py <<'PY'
+          import hashlib, json, os, pathlib, warnings, zipfile
+          p=pathlib.Path('.')
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def require(ok,code):
+              if not ok: raise ValueError(code)
+          def make(path,items):
+              with warnings.catch_warnings():
+                  warnings.simplefilter('ignore', UserWarning)
+                  with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as z:
+                      for n,b in items:
+                          z.writestr(zipfile.ZipInfo(n,(2020,1,1,0,0,0)),b)
+          def manifest(entries):
+              return json.dumps({n:sha(b) for n,b in entries},sort_keys=True).encode()+b'\n'
+          def verify(path,expected):
+              require(sha(path.read_bytes())==expected,'outer-digest')
+              try:
+                  with zipfile.ZipFile(path) as z:
+                      names=z.namelist()
+                      require(len(names)==len(set(names)),'duplicate-name')
+                      require(all(n and '/' not in n and '\\' not in n and n not in ('.','..') for n in names),'nonflat-name')
+                      require('manifest.json' in names,'missing-manifest')
+                      require(z.testzip() is None,'crc')
+                      expected_members=json.loads(z.read('manifest.json'))
+                      require(type(expected_members) is dict and set(expected_members)==set(names)-{'manifest.json'},'membership')
+                      for n,d in expected_members.items():
+                          require(sha(z.read(n))==d,'member-digest')
+              except zipfile.BadZipFile:
+                  raise ValueError('zip-format') from None
+              return 'accepted'
+          a=('alpha.txt',b'ordinary alpha sample\n')
+          b=('beta.txt',b'ordinary beta sample\n')
+          good=[a,b,('manifest.json',manifest([a,b]))]
+          make(p/'valid.zip',good)
+          make(p/'wrong-member.zip',[(a[0],b'different ordinary sample\n'),b,good[2]])
+          make(p/'missing-member.zip',[a,good[2]])
+          make(p/'extra-member.zip',good+[('extra.txt',b'extra sample\n')])
+          make(p/'duplicate-name.zip',good+[a])
+          make(p/'nonflat-name.zip',good+[('nested/extra.txt',b'extra sample\n')])
+          make(p/'missing-manifest.zip',[a,b])
+          (p/'truncated.zip').write_bytes((p/'valid.zip').read_bytes()[:-20])
+          cases=[('valid','valid.zip','accepted'),('outer-digest','valid.zip','outer-digest'),('wrong-member','wrong-member.zip','member-digest'),('missing-member','missing-member.zip','membership'),('extra-member','extra-member.zip','membership'),('duplicate-name','duplicate-name.zip','duplicate-name'),('nonflat-name','nonflat-name.zip','nonflat-name'),('missing-manifest','missing-manifest.zip','missing-manifest'),('truncated','truncated.zip','zip-format')]
+          out=[]
+          for case,filename,want in cases:
+              path=p/filename
+              expected='0'*64 if case=='outer-digest' else sha(path.read_bytes())
+              try: got=verify(path,expected)
+              except ValueError as e: got=str(e)
+              out.append({'case':case,'file':filename,'expected':want,'observed':got,'exact':got==want,'archive_sha256':sha(path.read_bytes()),'declared_digest':expected})
+          report={'scope':'synthetic ordinary ZIP fixtures only','mode':os.environ['MODE'],'optimized':not __debug__,'cases':out}
+          (p/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+          require(all(x['exact'] for x in out),'case-disposition')
+          require((os.environ['MODE']=='optimized')==(not __debug__),'runtime-mode')
+          print('PASS: 1 valid and 8 explicit synthetic negative dispositions')
+          PY
+          if test "$MODE" = optimized; then python3 -O acceptance.py; else python3 acceptance.py; fi
+      - name: Hash ordinary fixture receipts
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/ordinary-acceptance"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ordinary-acceptance-${{ matrix.mode }}
+          path: ${{ runner.temp }}/ordinary-acceptance/
+          retention-days: 7
+          if-no-files-found: error
