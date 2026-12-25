@@ -1,0 +1,33 @@
+# Craft Anything registration fragment for the QEMU CRE Rung 0 MCP
+# server — CI copy for the craft-cre-rdte plugin-gate job.
+#
+# This is the human-readable equivalent of what the CI job does with
+# Craft's own CLI tooling:
+#
+#   craft-anything-cli plugins-add --id qemu_cre --name "QEMU CRE" \
+#     --command python3 \
+#     --args "$GITHUB_WORKSPACE/craft-cre-rdte/plugin/cre_mcp_server.py" \
+#     --env '{"CRE_TOOLS_DIR":"$GITHUB_WORKSPACE/craft-cre-rdte/plugin/tools","CRE_MCP_OUT_ROOT":"$GITHUB_WORKSPACE/plugin-out"}'
+#   craft-anything-cli --allow-run plugins-refresh --id qemu_cre
+#
+# (plugins-add is the operative route in CI; this fragment documents the
+# resulting config entry. Craft plugin ids are lower-case letters,
+# digits and "_" only, hence "qemu_cre", not "qemu-cre" — verified
+# against craft-anything-cli 0.8.0. Tools surface as qemu_cre_doctor,
+# qemu_cre_census, qemu_cre_evidence_pack, qemu_cre_drive_check.)
+#
+# consent = true (Craft's plugin default, set explicitly): every CRE
+# tool call asks before it runs; plugins-add reports this as
+# asks_before_each_call: true.
+#
+# CRE_TOOLS_DIR here points at the SYNTHETIC stub tools in ./tools —
+# see README.md in this directory for the substitution record. On the
+# CRE workstation it points at the real ~/workspace/qemu-cre-tools.
+
+[[plugins.mcp]]
+id = "qemu_cre"
+name = "QEMU CRE"
+command = "python3"
+args = ["craft-cre-rdte/plugin/cre_mcp_server.py"]
+consent = true
+env = { CRE_TOOLS_DIR = "craft-cre-rdte/plugin/tools", CRE_MCP_OUT_ROOT = "plugin-out" }
