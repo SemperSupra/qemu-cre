@@ -1,0 +1,169 @@
+name: craft-cre-probe
+
+# Disposable RDTE venue probe for the Craft Anything x QEMU CRE lane.
+# Proves only: /dev/kvm availability on the public free-tier runner,
+# QEMU boot of a synthetic guest, and which acceleration mode was used.
+# The QEMU here is the distro package, NOT the CRE pin (10.0.13) --
+# the probe makes no pin claim. See probe-result.json for the label.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check /dev/kvm before the permission step
+        id: kvm_before
+        run: |
+          present=false; access=false
+          if [ -e /dev/kvm ]; then present=true; ls -l /dev/kvm; fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then access=true; fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+          echo "access=$access" >> "$GITHUB_OUTPUT"
+          echo "kvm before: present=$present access=$access"
+
+      - name: Enable KVM (GitHub documented udev step)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Check /dev/kvm after the permission step
+        id: kvm_after
+        run: |
+          access=false
+          ls -l /dev/kvm || true
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then access=true; fi
+          echo "access=$access" >> "$GITHUB_OUTPUT"
+          echo "kvm after: access=$access"
+
+      - name: Install QEMU (distro package; probe only, not the CRE pin)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+
+      - name: Build the synthetic boot-sector guest
+        run: |
+          cat > boot.s <<'ASM'
+              .code16
+              .text
+              .globl _start
+          _start:
+              xor %ax, %ax
+              mov %ax, %ds
+              mov %ax, %ss
+              mov $0x7c00, %sp
+              # COM1 init: 115200 8N1
+              mov $0x3f9, %dx
+              xor %al, %al
+              out %al, %dx
+              mov $0x3fb, %dx
+              mov $0x80, %al
+              out %al, %dx
+              mov $0x3f8, %dx
+              mov $0x01, %al
+              out %al, %dx
+              mov $0x3f9, %dx
+              xor %al, %al
+              out %al, %dx
+              mov $0x3fb, %dx
+              mov $0x03, %al
+              out %al, %dx
+              mov $msg, %si
+          next:
+              lodsb
+              test %al, %al
+              jz halt
+              mov %al, %ah
+          wait:
+              mov $0x3fd, %dx
+              in %dx, %al
+              test $0x20, %al
+              jz wait
+              mov %ah, %al
+              mov $0x3f8, %dx
+              out %al, %dx
+              jmp next
+          halt:
+              hlt
+              jmp halt
+          msg:
+              .ascii "CRAFT_CRE_PROBE_MARKER_OK\r\n\0"
+              .org 510
+              .word 0xaa55
+          ASM
+          as -o boot.o boot.s
+          ld -Ttext 0x7c00 --oformat=binary -o boot.img boot.o
+          size=$(stat -c%s boot.img)
+          echo "boot.img size: $size"
+          test "$size" = "512"
+
+      - name: Boot the guest and capture serial output
+        id: boot
+        run: |
+          if [ "${{ steps.kvm_after.outputs.access }}" = "true" ]; then
+            accel=kvm
+          else
+            accel=tcg
+          fi
+          echo "accel=$accel" >> "$GITHUB_OUTPUT"
+          echo "Using accel: $accel"
+          # Guest halts after printing; timeout ends QEMU (exit 124 expected).
+          timeout 20 qemu-system-x86_64 \
+            -accel "$accel" -m 16 -display none -monitor none -no-reboot \
+            -serial file:serial.log \
+            -drive file=boot.img,format=raw,if=ide \
+            || true
+          cat serial.log || true
+          if grep -q "CRAFT_CRE_PROBE_MARKER_OK" serial.log; then
+            echo "marker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "marker=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write probe-result.json (accel mode is a named outcome)
+        run: |
+          python3 - <<'PY'
+          import json, os, platform, subprocess
+          def sh(cmd):
+              try:
+                  return subprocess.check_output(cmd, shell=True, text=True).strip()
+              except Exception as e:
+                  return f"unknown ({e})"
+          result = {
+              "probe": "craft-cre-rdte-probe",
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "ref": os.environ.get("GITHUB_REF_NAME"),
+              "sha": os.environ.get("GITHUB_SHA"),
+              "runner_os": os.environ.get("RUNNER_OS"),
+              "runner_arch": platform.machine(),
+              "kvm_present_before": "${{ steps.kvm_before.outputs.present }}" == "true",
+              "kvm_access_before": "${{ steps.kvm_before.outputs.access }}" == "true",
+              "kvm_access_after_udev_step": "${{ steps.kvm_after.outputs.access }}" == "true",
+              "qemu_version": sh("qemu-system-x86_64 --version | head -1"),
+              "qemu_pin_claim": "none - distro package; CRE pin 10.0.13 not claimed by this probe",
+              "accel": "${{ steps.boot.outputs.accel }}",
+              "accel_is_hardware": "${{ steps.boot.outputs.accel }}" == "kvm",
+              "marker": "CRAFT_CRE_PROBE_MARKER_OK",
+              "marker_found": "${{ steps.boot.outputs.marker }}" == "true",
+          }
+          with open("probe-result.json", "w") as f:
+              json.dump(result, f, indent=2)
+          print(json.dumps(result, indent=2))
+          PY
+
+      - name: Upload probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-cre-probe-result
+          path: |
+            probe-result.json
+            serial.log
+            boot.img
+
+      - name: Assert the marker appeared
+        run: |
+          test "${{ steps.boot.outputs.marker }}" = "true"
