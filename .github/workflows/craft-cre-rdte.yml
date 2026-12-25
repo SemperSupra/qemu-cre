@@ -226,6 +226,10 @@ jobs:
         id: nodeep
         run: |
           set -uo pipefail
+          # The CLI is EXPECTED to exit non-zero here (the refusal); the
+          # runner's default bash -e would kill the step before rc is
+          # captured, so errexit is off for this step.
+          set +e
           BIN="$PWD/bin/craft-anything-cli"
           "$BIN" --allow-run qemu-cre-doctor \
             --subject craft-cre-rdte-ci \
@@ -562,6 +566,8 @@ jobs:
         id: analyze
         run: |
           set -euo pipefail
+          # analyzeHeadless requires the project directory to exist.
+          mkdir -p "$PWD/ghproj"
           "$PWD/ghidra_12.2_PUBLIC/support/analyzeHeadless" \
             "$PWD/ghproj" CraftProj \
             -import "$PWD/hello" \
