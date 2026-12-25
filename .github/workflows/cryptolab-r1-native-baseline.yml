@@ -1,0 +1,85 @@
+# Source-known public interoperability tests only. No target artifacts or credentials.
+name: CryptoLab native baseline
+on:
+  push:
+    branches: [research/cryptolab-r1-native-baseline]
+    paths: ['.github/workflows/cryptolab-r1-native-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-known-answer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Install public build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential git meson ninja-build pkg-config python3-venv python3-setuptools libglib2.0-dev libpixman-1-dev nettle-dev libgnutls28-dev
+      - name: Build and execute unmodified QEMU upstream crypto unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v10.2.0 https://github.com/qemu/qemu.git upstream
+          cd upstream
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = 698104725efad4b29079d857dfdebbd804e34c99
+          mkdir build
+          cd build
+          ../configure --disable-system --disable-user --enable-tools --disable-docs --disable-werror --enable-gnutls
+          ninja -j 4 tests/unit/test-crypto-cipher tests/unit/test-crypto-hash tests/unit/test-crypto-hmac
+          for test in test-crypto-cipher test-crypto-hash test-crypto-hmac; do
+            echo "UPSTREAM_TEST_BEGIN $test"
+            sha256sum "tests/unit/$test"
+            "tests/unit/$test" --verbose
+            echo "UPSTREAM_TEST_END $test"
+          done
+          echo "SCOPE: unmodified native crypto library tests; no guest/device data path"
+  stock-device-realization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install packaged QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          qemu-system-x86_64 --version
+          dpkg-query -W qemu-system-x86
+          sha256sum "$(command -v qemu-system-x86_64)"
+      - name: Verify stock virtual PCI device presence and absence
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+
+          def has_device(obj):
+              if isinstance(obj, dict):
+                  return obj.get("qdev_id") == "labcrypto" or any(has_device(v) for v in obj.values())
+              if isinstance(obj, list):
+                  return any(has_device(v) for v in obj)
+              return False
+
+          for present in (False, True):
+              args = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-m", "128",
+                      "-S", "-nodefaults", "-display", "none", "-serial", "none",
+                      "-monitor", "none", "-nic", "none", "-qmp", "stdio"]
+              if present:
+                  args += ["-object", "cryptodev-backend-builtin,id=labbackend",
+                           "-device", "virtio-crypto-pci,id=labcrypto,cryptodev=labbackend"]
+              commands = [{"execute": "qmp_capabilities", "id": "hello"},
+                          {"execute": "query-pci", "id": "pci"},
+                          {"execute": "quit", "id": "quit"}]
+              run = subprocess.run(args, input="".join(json.dumps(c)+"\n" for c in commands),
+                                   text=True, capture_output=True, timeout=30)
+              print(run.stdout)
+              if run.stderr:
+                  print(run.stderr)
+              assert run.returncode == 0, "QEMU failed to retire normally"
+              replies = [json.loads(line) for line in run.stdout.splitlines() if line.strip().startswith("{")]
+              assert not any("error" in row for row in replies), "QMP error"
+              pci = [row["return"] for row in replies if row.get("id") == "pci" and "return" in row]
+              assert len(pci) == 1, "Missing PCI receipt"
+              assert has_device(pci[0]) == present, "Device presence control mismatch"
+              print(json.dumps({"device_expected":present,"device_observed":has_device(pci[0]),
+                                "process_exit":run.returncode,"scope":"paused stock QEMU, no guest execution"}))
+          PY
