@@ -26,14 +26,6 @@ name: craft-cre-rdte
 
 on:
   workflow_dispatch:
-  # GitHub only registers a workflow for dispatch once it exists on the
-  # default branch; while this set lives on its branch (draft PR #108,
-  # no merge), a branch-scoped push trigger is how runs execute. The
-  # push trigger names this branch only and fires nowhere else. Remove
-  # it once the workflow lands on a default branch.
-  push:
-    branches:
-      - craft-cre-rdte-probe
 
 permissions:
   contents: read
