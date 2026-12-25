@@ -8,6 +8,13 @@ name: craft-cre-probe
 
 on:
   workflow_dispatch:
+  # GitHub only registers a workflow for dispatch once it exists on the
+  # default branch; while this probe lives on its branch (draft PR, no
+  # merge), a branch-scoped push trigger is how the probe run executes.
+  # The push trigger names this branch only and fires nowhere else.
+  push:
+    branches:
+      - craft-cre-rdte-probe
 
 jobs:
   probe:
