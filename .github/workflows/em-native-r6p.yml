@@ -1,12 +1,12 @@
-name: EM-R6P producer-pin forward port
+name: EM-R6P-FINAL QEMU 11.2.0 release forward port
 on:
   push:
-    branches: [em-native-r6p-20261223]
+    branches: [em-native-r6p-final-20261225]
 permissions:
   contents: read
 jobs:
   model-pair:
-    name: EM-R6P ${{ matrix.cell }}
+    name: EM-R6P-FINAL ${{ matrix.cell }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -28,7 +28,7 @@ jobs:
           mkdir -p evidence
           printf '%s\n' "$GITHUB_SHA" > evidence/head.txt
           sha256sum qualification/emulator-primitives-r6/*.py qualification/emulator-primitives-r5/native.py qualification/emulator-primitives-r4/qual.py > evidence/harness.sha256
-          pin=9751c62358073580cbf330a4df22077a7c6a407c
+          pin=88504569ca0b866453260fbc01f7990bbbf40b47
           src="$RUNNER_TEMP/qemu-src"
           mkdir -p "$src"
           git -C "$src" init -q
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: em-r6p-${{ matrix.cell }}
+          name: em-r6p-final-${{ matrix.cell }}
           path: evidence/
           retention-days: 7
           if-no-files-found: warn
