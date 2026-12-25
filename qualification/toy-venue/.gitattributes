@@ -1,0 +1,2 @@
+# Preserve exact public Python source fixture hashes on all checkout platforms.
+*.py text eol=lf
