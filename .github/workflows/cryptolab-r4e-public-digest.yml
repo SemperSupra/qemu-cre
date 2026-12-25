@@ -1,0 +1,58 @@
+name: CryptoLab public digest conformance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cryptolab-r4e-public-digest.yml'
+permissions:
+  contents: read
+jobs:
+  public-kat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [hashlib, coreutils]
+    steps:
+      - name: Verify fixed public RFC 6234 digest fixtures
+        env:
+          QA_ENGINE: ${{ matrix.engine }}
+        shell: bash
+        run: |
+          set -e
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, ssl, subprocess, sys
+          corpus = json.loads("{\"schema\":1,\"source\":\"https://www.rfc-editor.org/rfc/rfc6234\",\"cases\":[{\"id\":\"sha256-1\",\"algorithm\":\"sha256\",\"text\":\"abc\",\"repeat\":1,\"expected\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"},{\"id\":\"sha256-3\",\"algorithm\":\"sha256\",\"text\":\"a\",\"repeat\":1000000,\"expected\":\"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\"},{\"id\":\"sha512-1\",\"algorithm\":\"sha512\",\"text\":\"abc\",\"repeat\":1,\"expected\":\"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f\"},{\"id\":\"sha512-3\",\"algorithm\":\"sha512\",\"text\":\"a\",\"repeat\":1000000,\"expected\":\"e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b\"}]}")
+          engine = os.environ["QA_ENGINE"]
+          assert engine in ("hashlib", "coreutils")
+          fixture = json.dumps(corpus, sort_keys=True, separators=(",", ":")) + "\n"
+          version = (sys.version.split()[0] + " / " + ssl.OPENSSL_VERSION if engine == "hashlib"
+                     else subprocess.check_output(["sha256sum", "--version"], text=True).splitlines()[0])
+          records = []
+          for case in corpus["cases"]:
+              message = case["text"].encode("ascii") * case["repeat"]
+              alg = case["algorithm"]
+              assert alg in ("sha256", "sha512")
+              if engine == "hashlib":
+                  actual = hashlib.new(alg, message).hexdigest()
+              else:
+                  actual = subprocess.check_output([{"sha256":"sha256sum","sha512":"sha512sum"}[alg]], input=message).decode("ascii").split()[0]
+              matched = actual == case["expected"]
+              mismatch_rejected = actual != "0" * len(case["expected"])
+              records.append({"id":case["id"], "actual":actual, "match":matched, "mismatch_rejected":mismatch_rejected})
+          report = {"schema":1,"engine":engine,"version":version,"fixture_sha256":hashlib.sha256(fixture.encode()).hexdigest(),"results":records}
+          out = pathlib.Path("public-digest-evidence")
+          out.mkdir(exist_ok=True)
+          (out / "fixture.json").write_text(fixture, encoding="utf-8")
+          (out / "report.json").write_text(json.dumps(report, sort_keys=True, separators=(",", ":"))+"\n", encoding="utf-8")
+          print("CRE_PUBLIC_KAT_REPORT " + json.dumps(report, sort_keys=True, separators=(",", ":")))
+          assert all(x["match"] and x["mismatch_rejected"] for x in records)
+          PY
+      - name: Retain public fixture and conformance report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-digest-${{ matrix.engine }}
+          path: public-digest-evidence/
+          if-no-files-found: error
+          retention-days: 14
