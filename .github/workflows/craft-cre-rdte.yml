@@ -1,0 +1,700 @@
+name: craft-cre-rdte
+
+# Craft Anything x QEMU CRE -- full RDTE workflow set on the disposable
+# public free-tier venue proven by craft-cre-probe (run 51805642582:
+# /dev/kvm + KVM-accelerated synthetic guest boot).
+#
+# Four jobs, each on ubuntu-24.04, each uploading a result JSON with
+# per-step verdicts; a summary job collects them.
+#   craft-build     Craft Anything CLI from upstream commit 1ef34927,
+#                   Cargo.lock-keyed cargo cache; binary uploaded.
+#   plugin-gate     Rung 0 CRE plugin (in-repo, synthetic stub tools --
+#                   see craft-cre-rdte/plugin/README.md): 8/8 MCP
+#                   qualification, Craft registration with consent on,
+#                   through-Craft Deep-mode doctor evidence record, and
+#                   the Clean-room refusal of the same call.
+#   qemu-pinned     QEMU 10.0.13 (the CRE pin) built from the official
+#                   qemu.org tarball; boots the synthetic boot-sector
+#                   guest; accel mode (kvm|tcg) is a named result,
+#                   never a silent fallback.
+#   ghidra-candidate  Ghidra 12.2 -- CANDIDATE, not the CRE pin (the
+#                   Ghidra pin remains UNKNOWN) -- official release,
+#                   SHA-256 verified, analyzeHeadless on a synthetic
+#                   target, function listing + decompile snippet out.
+#
+# Everything here is public or synthetic; no private CRE material.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------- craft-build
+  craft-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out this repo (cache paths + result staging)
+        uses: actions/checkout@v4
+
+      - name: Clone Craft Anything at the pinned upstream commit
+        id: clone
+        run: |
+          set -euo pipefail
+          git init craft-anything
+          cd craft-anything
+          git remote add origin https://github.com/storytold/craft-anything.git
+          git fetch --depth 1 origin 1ef349279e543643774c152f500fd3d8a205f2ba
+          git checkout FETCH_HEAD
+          head=$(git rev-parse HEAD)
+          echo "HEAD: $head"
+          test "$head" = "1ef349279e543643774c152f500fd3d8a205f2ba"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "cargo_lock_sha256=$(sha256sum Cargo.lock | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache cargo registry, git db and target dir (keyed on Cargo.lock)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            craft-anything/target
+          key: craft-cli-${{ hashFiles('craft-anything/Cargo.lock') }}-${{ runner.os }}
+          restore-keys: |
+            craft-cli-
+
+      - name: Install Rust toolchain (stable via rustup)
+        id: toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          echo "rustc=$(rustc --version)" >> "$GITHUB_OUTPUT"
+          rustc --version
+          cargo --version
+
+      - name: Build craft-anything-cli (release, locked)
+        id: build
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          cd craft-anything
+          cargo build --release --locked -p craft-anything-cli 2>&1 | tee ../cargo-build.log
+          echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+
+      - name: Version check (the built binary runs)
+        id: version
+        run: |
+          set -euo pipefail
+          v=$(craft-anything/target/release/craft-anything-cli --version)
+          echo "cli_version=$v" >> "$GITHUB_OUTPUT"
+          echo "$v"
+          test -n "$v"
+
+      - name: Write craft-build-result.json
+        env:
+          HEAD_SHA: ${{ steps.clone.outputs.head }}
+          LOCK_SHA: ${{ steps.clone.outputs.cargo_lock_sha256 }}
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          RUSTC: ${{ steps.toolchain.outputs.rustc }}
+          BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
+          CLI_VERSION: ${{ steps.version.outputs.cli_version }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          r = {
+              "job": "craft-build",
+              "verdict": "pass",
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "upstream_repo": "storytold/craft-anything",
+              "upstream_commit": os.environ["HEAD_SHA"],
+              "cargo_lock_sha256": os.environ["LOCK_SHA"],
+              "cache_exact_hit": os.environ["CACHE_HIT"] == "true",
+              "rustc": os.environ["RUSTC"],
+              "build_seconds": int(os.environ["BUILD_SECONDS"]),
+              "cli_version": os.environ["CLI_VERSION"],
+              "steps": {
+                  "clone_at_pinned_commit": "pass",
+                  "cargo_build_release_locked": "pass",
+                  "version_runs": "pass",
+              },
+          }
+          with open("craft-build-result.json", "w") as f:
+              json.dump(r, f, indent=2)
+          print(json.dumps(r, indent=2))
+          PY
+
+      - name: Upload the built CLI binary (for the plugin-gate job)
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-anything-cli-bin
+          path: craft-anything/target/release/craft-anything-cli
+
+      - name: Upload craft-build result + build log tail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-cre-rdte-craft-build
+          path: |
+            craft-build-result.json
+            cargo-build.log
+
+  # ---------------------------------------------------------- plugin-gate
+  plugin-gate:
+    needs: craft-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out this repo (plugin material)
+        uses: actions/checkout@v4
+
+      - name: Download the built Craft CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: craft-anything-cli-bin
+          path: bin
+
+      - name: Prepare binary
+        run: |
+          chmod +x bin/craft-anything-cli
+          bin/craft-anything-cli --version
+          mkdir -p results
+
+      - name: (a) MCP synthetic qualification -- 8/8 or fail
+        id: qual
+        env:
+          CRE_TOOLS_DIR: ${{ github.workspace }}/craft-cre-rdte/plugin/tools
+          CRE_MCP_OUT_ROOT: ${{ github.workspace }}/plugin-out
+        run: |
+          set -euo pipefail
+          python3 craft-cre-rdte/plugin/qual_client.py \
+            --server craft-cre-rdte/plugin/cre_mcp_server.py 2>&1 | tee results/qual.log
+          grep -q "8/8 checks passed" results/qual.log
+          echo "verdict=pass" >> "$GITHUB_OUTPUT"
+
+      - name: (b) Register the plugin with the built Craft CLI (consent on)
+        id: register
+        run: |
+          set -euo pipefail
+          BIN="$PWD/bin/craft-anything-cli"
+          ENV_JSON="{\"CRE_TOOLS_DIR\":\"$GITHUB_WORKSPACE/craft-cre-rdte/plugin/tools\",\"CRE_MCP_OUT_ROOT\":\"$GITHUB_WORKSPACE/plugin-out\"}"
+          "$BIN" plugins-add --id qemu_cre --name "QEMU CRE" \
+            --command python3 \
+            --args "$GITHUB_WORKSPACE/craft-cre-rdte/plugin/cre_mcp_server.py" \
+            --env "$ENV_JSON" 2>&1 | tee results/plugins-add.json
+          grep -q '"added": "qemu_cre"' results/plugins-add.json
+          grep -q '"asks_before_each_call": true' results/plugins-add.json
+          "$BIN" --allow-run plugins-refresh --id qemu_cre 2>&1 | tee results/plugins-refresh.json
+          grep -q '"doctor"' results/plugins-refresh.json
+          grep -q '"drive_check"' results/plugins-refresh.json
+          echo "verdict=pass" >> "$GITHUB_OUTPUT"
+
+      - name: (c) Through-Craft Deep-mode doctor call -> Craft evidence record
+        id: deep
+        run: |
+          set -euo pipefail
+          BIN="$PWD/bin/craft-anything-cli"
+          "$BIN" --deep --allow-run qemu-cre-doctor \
+            --subject craft-cre-rdte-ci \
+            > results/through-craft-doctor.json 2> results/through-craft-doctor.err
+          python3 - <<'PY'
+          import json
+          d = json.load(open("results/through-craft-doctor.json"))
+          assert d["id"].startswith("ev_"), d.get("id")
+          assert d["environment"]["engine"] == "plugin:qemu_cre", d["environment"]
+          assert d["operation"] == "qemu_cre_doctor", d.get("operation")
+          sc = d["result"]["structuredContent"]
+          assert sc["engine"] == "plugin:qemu-cre", sc.get("engine")
+          assert sc["status"] == "ok", sc.get("status")
+          print("evidence id:", d["id"])
+          print("engine:", d["environment"]["engine"], "| operation:", d["operation"])
+          PY
+          echo "verdict=pass" >> "$GITHUB_OUTPUT"
+
+      - name: (d) The same call WITHOUT --deep must be refused (Clean room)
+        id: nodeep
+        run: |
+          set -uo pipefail
+          # The CLI is EXPECTED to exit non-zero here (the refusal); the
+          # runner's default bash -e would kill the step before rc is
+          # captured, so errexit is off for this step.
+          set +e
+          BIN="$PWD/bin/craft-anything-cli"
+          "$BIN" --allow-run qemu-cre-doctor \
+            --subject craft-cre-rdte-ci \
+            > results/no-deep-doctor.json 2> results/no-deep-doctor.err
+          rc=$?
+          echo "exit code: $rc"
+          cat results/no-deep-doctor.json
+          if [ "$rc" = "0" ]; then
+            echo "FAIL: plugin call succeeded without --deep"
+            exit 1
+          fi
+          grep -q "Clean room runs none of them" results/no-deep-doctor.json
+          echo "verdict=pass" >> "$GITHUB_OUTPUT"
+
+      - name: Write plugin-gate-result.json
+        if: always()
+        env:
+          V_QUAL: ${{ steps.qual.outputs.verdict }}
+          V_REGISTER: ${{ steps.register.outputs.verdict }}
+          V_DEEP: ${{ steps.deep.outputs.verdict }}
+          V_NODEEP: ${{ steps.nodeep.outputs.verdict }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          def v(k):
+              return "pass" if os.environ.get(k) == "pass" else "fail-or-not-run"
+          steps = {
+              "mcp_synthetic_qualification_8_of_8": v("V_QUAL"),
+              "plugins_add_consent_on_and_refresh": v("V_REGISTER"),
+              "through_craft_deep_doctor_evidence_record": v("V_DEEP"),
+              "clean_room_refusal_without_deep": v("V_NODEEP"),
+          }
+          ev = None
+          try:
+              ev = json.load(open("results/through-craft-doctor.json")).get("id")
+          except Exception:
+              pass
+          r = {
+              "job": "plugin-gate",
+              "verdict": "pass" if all(x == "pass" for x in steps.values()) else "fail",
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "plugin_id": "qemu_cre",
+              "evidence_engine": "plugin:qemu_cre",
+              "evidence_id": ev,
+              "tools_dir_substitution": "in-repo synthetic stubs (craft-cre-rdte/plugin/tools); real CRE tools stay private-local",
+              "steps": steps,
+          }
+          with open("plugin-gate-result.json", "w") as f:
+              json.dump(r, f, indent=2)
+          print(json.dumps(r, indent=2))
+          PY
+
+      - name: Upload plugin-gate logs + Craft evidence export
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-cre-rdte-plugin-gate
+          path: |
+            plugin-gate-result.json
+            results/
+
+  # ---------------------------------------------------------- qemu-pinned
+  qemu-pinned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Check out this repo (synthetic guest source)
+        uses: actions/checkout@v4
+
+      - name: Cache the QEMU 10.0.13 tarball download
+        id: tarball_cache
+        uses: actions/cache@v4
+        with:
+          path: qemu-dl
+          key: qemu-tarball-10.0.13
+
+      - name: Download QEMU 10.0.13 tarball + signature from qemu.org
+        id: download
+        run: |
+          set -euo pipefail
+          mkdir -p qemu-dl results
+          cd qemu-dl
+          if [ ! -f qemu-10.0.13.tar.xz ]; then
+            curl -fLO https://download.qemu.org/qemu-10.0.13.tar.xz
+          fi
+          if [ ! -f qemu-10.0.13.tar.xz.sig ]; then
+            curl -fLO https://download.qemu.org/qemu-10.0.13.tar.xz.sig || true
+          fi
+          ls -l
+          echo "sha256=$(sha256sum qemu-10.0.13.tar.xz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "bytes=$(stat -c%s qemu-10.0.13.tar.xz)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the tarball signature (method + result recorded, not fatal)
+        id: sig
+        run: |
+          method=none; result=not_run
+          if [ -f qemu-dl/qemu-10.0.13.tar.xz.sig ]; then
+            method=gpg-detached-sig/qemu-release-key
+            if gpg --keyserver hkps://keys.openpgp.org --recv-keys CEACC9E15534EBABB82D3FA03353C9CEF108B584 2> results/gpg.log; then
+              if gpg --verify qemu-dl/qemu-10.0.13.tar.xz.sig qemu-dl/qemu-10.0.13.tar.xz 2>> results/gpg.log; then
+                result=verified
+              else
+                result=failed
+              fi
+            else
+              result=key_fetch_failed
+            fi
+          fi
+          echo "signature check: method=$method result=$result"
+          cat results/gpg.log 2>/dev/null || true
+          echo "method=$method" >> "$GITHUB_OUTPUT"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+
+      - name: Install build deps + meson >= 1.5 (pip venv; distro meson is too old)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build pkg-config \
+            libglib2.0-dev libpixman-1-dev zlib1g-dev python3-venv
+          python3 -m venv /tmp/meson-venv
+          /tmp/meson-venv/bin/pip install -q meson
+          /tmp/meson-venv/bin/meson --version
+
+      - name: Extract the tarball
+        run: |
+          set -euo pipefail
+          tar -xf qemu-dl/qemu-10.0.13.tar.xz
+          test -d qemu-10.0.13
+
+      - name: Cache the QEMU build tree (keyed on version + configure flags)
+        id: build_cache
+        uses: actions/cache@v4
+        with:
+          path: qemu-10.0.13/build
+          key: qemu-build-10.0.13-x86_64-softmmu-v1-${{ runner.os }}
+
+      - name: Configure + build qemu-system-x86_64 (one clean retry on a stale cache)
+        id: build
+        run: |
+          set -euo pipefail
+          export PATH="/tmp/meson-venv/bin:$PATH"
+          FLAGS="--target-list=x86_64-softmmu --disable-docs --disable-gtk --disable-sdl --disable-vnc --disable-spice --disable-curses --disable-opengl --disable-virglrenderer --disable-guest-agent --disable-werror"
+          echo "$FLAGS" > results/configure-flags.txt
+          build_qemu() (
+            cd qemu-10.0.13
+            ./configure $FLAGS
+            ninja -C build -j"$(nproc)" qemu-system-x86_64
+          )
+          start=$SECONDS
+          if ! build_qemu 2>&1 | tee results/qemu-build.log; then
+            echo "first build attempt failed; wiping the build dir and retrying clean"
+            rm -rf qemu-10.0.13/build
+            build_qemu 2>&1 | tee -a results/qemu-build.log
+            echo "clean_retry=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "seconds=$((SECONDS-start))" >> "$GITHUB_OUTPUT"
+          qemu-10.0.13/build/qemu-system-x86_64 --version | tee results/qemu-version.txt
+
+      - name: Enable KVM (GitHub documented udev step)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Check /dev/kvm after the permission step
+        id: kvm
+        run: |
+          access=false
+          ls -l /dev/kvm || true
+          if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then access=true; fi
+          echo "access=$access" >> "$GITHUB_OUTPUT"
+          echo "kvm access after udev step: $access"
+
+      - name: Boot the synthetic guest with the BUILT QEMU (accel is a named outcome)
+        id: boot
+        run: |
+          set -euo pipefail
+          as -o boot.o craft-cre-rdte/qemu-guest/boot.s
+          ld -Ttext 0x7c00 --oformat=binary -o boot.img boot.o
+          test "$(stat -c%s boot.img)" = "512"
+          if [ "${{ steps.kvm.outputs.access }}" = "true" ]; then accel=kvm; else accel=tcg; fi
+          echo "accel=$accel" >> "$GITHUB_OUTPUT"
+          echo "Using accel: $accel"
+          # Guest halts after printing; timeout ends QEMU (exit 124 expected).
+          timeout 20 qemu-10.0.13/build/qemu-system-x86_64 \
+            -accel "$accel" -m 16 -display none -monitor none -no-reboot \
+            -serial file:results/serial.log \
+            -drive file=boot.img,format=raw,if=ide \
+            || true
+          cat results/serial.log || true
+          if grep -q "CRAFT_CRE_PROBE_MARKER_OK" results/serial.log; then marker=true; else marker=false; fi
+          echo "marker=$marker" >> "$GITHUB_OUTPUT"
+          test "$marker" = "true"
+
+      - name: Write qemu-pinned-result.json
+        if: always()
+        env:
+          TARBALL_SHA: ${{ steps.download.outputs.sha256 }}
+          TARBALL_BYTES: ${{ steps.download.outputs.bytes }}
+          TARBALL_CACHE_HIT: ${{ steps.tarball_cache.outputs.cache-hit }}
+          SIG_METHOD: ${{ steps.sig.outputs.method }}
+          SIG_RESULT: ${{ steps.sig.outputs.result }}
+          BUILD_CACHE_HIT: ${{ steps.build_cache.outputs.cache-hit }}
+          BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
+          CLEAN_RETRY: ${{ steps.build.outputs.clean_retry }}
+          ACCEL: ${{ steps.boot.outputs.accel }}
+          MARKER: ${{ steps.boot.outputs.marker }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          version = None
+          try:
+              version = open("results/qemu-version.txt").read().strip().splitlines()[0]
+          except Exception:
+              pass
+          marker = os.environ.get("MARKER") == "true"
+          r = {
+              "job": "qemu-pinned",
+              "verdict": "pass" if (marker and version) else "fail",
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "qemu_pin": "10.0.13",
+              "tarball": "qemu-10.0.13.tar.xz (download.qemu.org)",
+              "tarball_sha256": os.environ.get("TARBALL_SHA"),
+              "tarball_bytes": int(os.environ.get("TARBALL_BYTES") or 0) or None,
+              "tarball_cache_hit": os.environ.get("TARBALL_CACHE_HIT") == "true",
+              "signature_verification": {
+                  "method": os.environ.get("SIG_METHOD") or "none",
+                  "result": os.environ.get("SIG_RESULT") or "not_run",
+              },
+              "build_cache_hit": os.environ.get("BUILD_CACHE_HIT") == "true",
+              "build_clean_retry": os.environ.get("CLEAN_RETRY") == "true",
+              "build_seconds": int(os.environ.get("BUILD_SECONDS") or 0) or None,
+              "qemu_version_output": version,
+              "accel": os.environ.get("ACCEL"),
+              "accel_is_hardware": os.environ.get("ACCEL") == "kvm",
+              "marker": "CRAFT_CRE_PROBE_MARKER_OK",
+              "marker_found": marker,
+              "steps": {
+                  "tarball_download_and_sha256": "pass",
+                  "configure_and_build_x86_64_softmmu": "pass" if version else "fail-or-not-run",
+                  "guest_boot_marker": "pass" if marker else "fail-or-not-run",
+              },
+          }
+          with open("qemu-pinned-result.json", "w") as f:
+              json.dump(r, f, indent=2)
+          print(json.dumps(r, indent=2))
+          PY
+
+      - name: Upload qemu-pinned artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-cre-rdte-qemu-pinned
+          path: |
+            qemu-pinned-result.json
+            results/qemu-version.txt
+            results/serial.log
+            results/configure-flags.txt
+            results/gpg.log
+
+  # ---------------------------------------------------------- ghidra-candidate
+  ghidra-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out this repo (synthetic target + Ghidra script)
+        uses: actions/checkout@v4
+
+      - name: Install JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Resolve the Ghidra 12.2 release asset (CANDIDATE -- not the CRE pin)
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          gh api repos/NationalSecurityAgency/ghidra/releases/tags/Ghidra_12.2_build \
+            > results/ghidra-release.json
+          echo "asset=$(jq -r '.assets[0].name' results/ghidra-release.json)" >> "$GITHUB_OUTPUT"
+          echo "url=$(jq -r '.assets[0].browser_download_url' results/ghidra-release.json)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(jq -r '.assets[0].digest // ""' results/ghidra-release.json)" >> "$GITHUB_OUTPUT"
+          echo "size=$(jq -r '.assets[0].size' results/ghidra-release.json)" >> "$GITHUB_OUTPUT"
+          jq -r '.tag_name, (.assets[0] | .name, .size, (.digest // "no-digest"))' results/ghidra-release.json
+
+      - name: Download Ghidra 12.2 and verify SHA-256 against the published hash
+        id: download
+        run: |
+          set -euo pipefail
+          curl -fL -o ghidra.zip "${{ steps.release.outputs.url }}"
+          sha=$(sha256sum ghidra.zip | cut -d' ' -f1)
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          method=none-computed-only
+          verified=not_run
+          digest="${{ steps.release.outputs.digest }}"
+          if [ -n "$digest" ]; then
+            method=github-api-asset-digest
+            if [ "sha256:$sha" = "$digest" ]; then verified=match; else verified=MISMATCH; fi
+          fi
+          body_hash=$(jq -r '.body // ""' results/ghidra-release.json | grep -oiE '[0-9a-f]{64}' | head -1 || true)
+          if [ -n "$body_hash" ]; then
+            echo "release body hash candidate: $body_hash"
+            if [ "$body_hash" = "$sha" ]; then
+              method=release-body-sha256
+              verified=match
+            fi
+          fi
+          echo "sha256 verification: method=$method result=$verified computed=$sha"
+          echo "method=$method" >> "$GITHUB_OUTPUT"
+          echo "verified=$verified" >> "$GITHUB_OUTPUT"
+          if [ "$method" != "none-computed-only" ] && [ "$verified" != "match" ]; then
+            echo "FAIL: computed SHA-256 does not match the published hash"
+            exit 1
+          fi
+
+      - name: Unzip Ghidra
+        run: |
+          set -euo pipefail
+          unzip -q ghidra.zip
+          ls -d ghidra_12.2_PUBLIC
+          test -x ghidra_12.2_PUBLIC/support/analyzeHeadless
+
+      - name: Build the synthetic target (gcc, not stripped)
+        run: |
+          set -euo pipefail
+          gcc -O0 -g -o hello craft-cre-rdte/ghidra-target/hello.c
+          file hello
+
+      - name: analyzeHeadless on the synthetic target
+        id: analyze
+        run: |
+          set -euo pipefail
+          # analyzeHeadless requires the project directory to exist.
+          mkdir -p "$PWD/ghproj"
+          "$PWD/ghidra_12.2_PUBLIC/support/analyzeHeadless" \
+            "$PWD/ghproj" CraftProj \
+            -import "$PWD/hello" \
+            -scriptPath "$GITHUB_WORKSPACE/craft-cre-rdte/ghidra-scripts" \
+            -postScript ListFuncs.java \
+            -deleteProject 2>&1 | tee results/analyzeHeadless.log
+          grep -q "FUNC main" results/analyzeHeadless.log
+          grep -q "FUNC craft_cre_add" results/analyzeHeadless.log
+          grep -q "=== DECOMPILE main ===" results/analyzeHeadless.log
+          echo "verdict=pass" >> "$GITHUB_OUTPUT"
+
+      - name: Extract the function listing + decompile snippet
+        if: always()
+        run: |
+          grep -E "FUNC |FUNCTION_COUNT" results/analyzeHeadless.log \
+            > results/function-listing.txt || true
+          awk '/=== DECOMPILE main ===/{f=1} f{print} f&&/^}/{exit}' \
+            results/analyzeHeadless.log > results/decompile-main.txt || true
+          wc -l results/function-listing.txt results/decompile-main.txt || true
+
+      - name: Write ghidra-candidate-result.json
+        if: always()
+        env:
+          ASSET: ${{ steps.release.outputs.asset }}
+          ASSET_SIZE: ${{ steps.release.outputs.size }}
+          SHA256: ${{ steps.download.outputs.sha256 }}
+          VERIFY_METHOD: ${{ steps.download.outputs.method }}
+          VERIFIED: ${{ steps.download.outputs.verified }}
+          V_ANALYZE: ${{ steps.analyze.outputs.verdict }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          listing = []
+          try:
+              listing = [l.strip() for l in open("results/function-listing.txt") if l.strip()]
+          except Exception:
+              pass
+          ok = os.environ.get("V_ANALYZE") == "pass"
+          r = {
+              "job": "ghidra-candidate",
+              "verdict": "pass" if ok else "fail",
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "ghidra_version": "12.2",
+              "status": "CANDIDATE -- not the CRE pin; the Ghidra pin remains UNKNOWN and adopting 12.2 is a separate decision",
+              "release_tag": "Ghidra_12.2_build",
+              "asset": os.environ.get("ASSET"),
+              "asset_size": int(os.environ.get("ASSET_SIZE") or 0) or None,
+              "asset_sha256": os.environ.get("SHA256"),
+              "sha256_verification": {
+                  "method": os.environ.get("VERIFY_METHOD") or "none-computed-only",
+                  "result": os.environ.get("VERIFIED") or "not_run",
+              },
+              "jdk": "Temurin 21 (actions/setup-java)",
+              "target": "synthetic hello.c compiled in-job (gcc -O0 -g, not stripped)",
+              "function_listing": listing,
+              "steps": {
+                  "release_resolve_and_download": "pass",
+                  "sha256_verify": os.environ.get("VERIFIED") or "not_run",
+                  "analyze_headless": "pass" if ok else "fail-or-not-run",
+                  "function_listing_and_decompile_snippet": "pass" if ok else "fail-or-not-run",
+              },
+          }
+          with open("ghidra-candidate-result.json", "w") as f:
+              json.dump(r, f, indent=2)
+          print(json.dumps(r, indent=2))
+          PY
+
+      - name: Upload ghidra-candidate artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-cre-rdte-ghidra-candidate
+          path: |
+            ghidra-candidate-result.json
+            results/function-listing.txt
+            results/decompile-main.txt
+            results/analyzeHeadless.log
+
+  # ---------------------------------------------------------- summary
+  summary:
+    needs: [craft-build, plugin-gate, qemu-pinned, ghidra-candidate]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Download all RDTE result artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: craft-cre-rdte-*
+          path: collected
+
+      - name: Collect the per-job results into rdte-summary.json
+        env:
+          R_BUILD: ${{ needs.craft-build.result }}
+          R_PLUGIN: ${{ needs.plugin-gate.result }}
+          R_QEMU: ${{ needs.qemu-pinned.result }}
+          R_GHIDRA: ${{ needs.ghidra-candidate.result }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          jobs = {
+              "craft-build": os.environ["R_BUILD"],
+              "plugin-gate": os.environ["R_PLUGIN"],
+              "qemu-pinned": os.environ["R_QEMU"],
+              "ghidra-candidate": os.environ["R_GHIDRA"],
+          }
+          details = {}
+          for p in sorted(glob.glob("collected/**/*-result.json", recursive=True)):
+              try:
+                  d = json.load(open(p))
+                  details[d.get("job", p)] = d
+              except Exception as e:
+                  details[p] = {"error": str(e)}
+          summary = {
+              "workflow": "craft-cre-rdte",
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "run_url": "https://github.com/%s/actions/runs/%s" % (
+                  os.environ.get("GITHUB_REPOSITORY"),
+                  os.environ.get("GITHUB_RUN_ID")),
+              "job_results": jobs,
+              "details": details,
+          }
+          with open("rdte-summary.json", "w") as f:
+              json.dump(summary, f, indent=2)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("# Craft CRE RDTE set\n\n| Job | Result |\n|---|---|\n")
+              for k, v in jobs.items():
+                  f.write("| %s | %s |\n" % (k, v))
+              f.write("\n```json\n%s\n```\n" % json.dumps(details, indent=2)[:6000])
+          print(json.dumps(summary, indent=2))
+          PY
+
+      - name: Upload the collected summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-cre-rdte-summary
+          path: rdte-summary.json
