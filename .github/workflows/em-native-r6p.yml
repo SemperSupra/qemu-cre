@@ -1,10 +1,20 @@
-name: EM-R6P producer-pin forward port
+name: EM-R6P final-pin forward port
 on:
   push:
     branches: [em-native-r6p-20261223]
 permissions:
   contents: read
 jobs:
+  oracle-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 qualification/emulator-primitives-r6/test_version_contract.py
+          python3 -O qualification/emulator-primitives-r6/test_version_contract.py
   model-pair:
     name: EM-R6P ${{ matrix.cell }}
     runs-on: ubuntu-24.04
@@ -28,13 +38,16 @@ jobs:
           mkdir -p evidence
           printf '%s\n' "$GITHUB_SHA" > evidence/head.txt
           sha256sum qualification/emulator-primitives-r6/*.py qualification/emulator-primitives-r5/native.py qualification/emulator-primitives-r4/qual.py > evidence/harness.sha256
-          pin=9751c62358073580cbf330a4df22077a7c6a407c
+          pin=88504569ca0b866453260fbc01f7990bbbf40b47
+          expected_version=$(python3 qualification/emulator-primitives-r6/version_contract.py "$pin")
+          printf '%s\n' "$expected_version" > evidence/expected-version.txt
           src="$RUNNER_TEMP/qemu-src"
           mkdir -p "$src"
           git -C "$src" init -q
           git -C "$src" fetch --depth=1 https://github.com/qemu/qemu.git "$pin"
           git -C "$src" checkout --detach FETCH_HEAD
           test "$(git -C "$src" rev-parse HEAD)" = "$pin"
+          test "$(cat "$src/VERSION")" = "$expected_version"
           printf '%s\n' "$pin" > evidence/upstream.txt
           target=aarch64
           if [[ "$CELL" == timer-pi2 ]]; then target=arm; fi
@@ -62,7 +75,7 @@ jobs:
           sha256sum "$EM_QEMU_BIN" > evidence/candidate-binary.sha256
           python3 qualification/emulator-primitives-r6/probe.py "$CELL" candidate --out evidence/candidate.json 2>&1 | tee evidence/native-candidate.log
           test "$status" = 0
-          python3 qualification/emulator-primitives-r6/validate.py evidence/stock.json evidence/candidate.json | tee evidence/validation.log
+          python3 qualification/emulator-primitives-r6/validate.py evidence/stock.json evidence/candidate.json --upstream-pin "$pin" 2>&1 | tee evidence/validation.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

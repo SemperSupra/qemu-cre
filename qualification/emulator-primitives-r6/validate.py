@@ -2,7 +2,8 @@
 """Separate explicit oracle; verifies exact source and paired model behavior."""
 import argparse,hashlib,json,os
 from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument("stock");p.add_argument("candidate");a=p.parse_args()
+from version_contract import PIN_VERSIONS,matches_version
+p=argparse.ArgumentParser();p.add_argument("stock");p.add_argument("candidate");p.add_argument("--upstream-pin",required=True,choices=PIN_VERSIONS);a=p.parse_args()
 def check(c,m):
     if not c:raise SystemExit(m)
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -13,7 +14,7 @@ def load(path,variant):
     check(d["source_sha256"]==sha(Path(__file__).with_name("probe.py").read_bytes()),"source")
     return d["cell"],d["subject"]
 def identity(s):
-    check(s["retired"] is True and len(s["binary_sha256"])==64 and s["version"]["qemu"]=={"major":11,"minor":1,"micro":92},"native version/retirement")
+    check(s["retired"] is True and len(s["binary_sha256"])==64 and matches_version(a.upstream_pin,s["version"]["qemu"]),"native version/retirement")
 def frame(f,expected,label):
     check(f["width"]==16 and f["height"]==16,"frame shape "+label)
     check(f["rgb_hex"]==expected.hex() and f["rgb_sha256"]==sha(expected),"whole frame "+label)
