@@ -1,0 +1,45 @@
+name: REL-PIN-02 synthetic NBD export
+on:
+  push:
+    branches: [rdte/rel-pin-02-nbd-export-20261227]
+permissions:
+  contents: read
+jobs:
+  export-policy:
+    strategy:
+      fail-fast: false
+      matrix:
+        replicate: [A, B]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Pinned QEMU native export comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          cp qualification/rel-pin-02-nbd-export/run.sh "$d/"
+          cp qualification/rel-pin-01/packages.sha256 "$d/"
+          cd "$d"
+          while read -r hash file; do
+            curl -fsSL --retry 3 "https://deb.debian.org/debian/pool/main/q/qemu/$file" -o "$file"
+          done < packages.sha256
+          sha256sum -c packages.sha256 | tee "$GITHUB_WORKSPACE/evidence/package-verification.log"
+          docker pull debian:trixie-slim
+          docker image inspect debian:trixie-slim > "$GITHUB_WORKSPACE/evidence/image.json"
+          uname -a > "$GITHUB_WORKSPACE/evidence/host.txt"
+          docker run --rm -v "$d:/fixture:ro" -v "$GITHUB_WORKSPACE/evidence:/proof" debian:trixie-slim bash -ceu '
+            apt-get update -qq
+            apt-get install -y --no-install-recommends /fixture/*.deb python3 > /proof/install.log 2>&1
+            bash /fixture/run.sh
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rel-pin-02-${{ matrix.replicate }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
