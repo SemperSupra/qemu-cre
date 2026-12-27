@@ -31,10 +31,13 @@ for mode in ro rw; do
   [[ -S "$sock" ]]
   uri="nbd+unix:///?socket=$sock"
   timeout 20s qemu-nbd --list --socket="$sock" | tee "/proof/$mode.advertisement.log"
+  # NBD_FLAG_READ_ONLY is bit 1; parse numeric flags, not renderer spelling.
+  flags=$(awk '/^[[:space:]]*flags: 0x/{print $2}' "/proof/$mode.advertisement.log")
+  [[ "$flags" =~ ^0x[0-9a-fA-F]+$ ]]
   if [[ "$mode" == ro ]]; then
-    grep -Ei 'read.only' "/proof/$mode.advertisement.log"
+    (( (flags & 2) != 0 ))
   else
-    if grep -Ei 'read.only' "/proof/$mode.advertisement.log"; then exit 1; fi
+    (( (flags & 2) == 0 ))
   fi
   timeout 20s qemu-io -r -f raw -c 'read -P 0 0 4096' "$uri" | tee "/proof/$mode.read.log"
   set +e
@@ -45,7 +48,7 @@ for mode in ro rw; do
   printf '%s\n' "$status" > "/proof/$mode.write.exit"
   if [[ "$mode" == ro ]]; then
     [[ "$status" -gt 0 && "$status" -lt 124 ]]
-    grep -Ei 'read.only|permission denied|operation not permitted' "/proof/$mode.write.log"
+    grep -Ei 'read.?only|permission denied|operation not permitted' "/proof/$mode.write.log"
     cmp "$work/baseline" "$disk"
   else
     [[ "$status" -eq 0 ]]
