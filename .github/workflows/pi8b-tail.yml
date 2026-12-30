@@ -1,7 +1,7 @@
-name: Pi 3B fixed-seed guest sensor and IRQ replication
+name: Pi 3B isolated IRQ sampler and seeded guest replication
 on:
   push:
-    branches: [rdte/pi-seeded-guest-20261230]
+    branches: [rdte/pi-irq-isolated-20261230]
 permissions:
   contents: read
   actions: read
@@ -31,6 +31,8 @@ jobs:
           ref: f5772a62ec52591ff6870b7e8ef32482371f22c6
           path: donor/subprojects/keycodemapdb
           persist-credentials: false
+      - name: Verify sampler preserves worker state
+        run: sh experiments/arm/ext4-console/check-irq-scope.sh
       - name: Fetch exact original public synthetic artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,6 +71,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pi-seeded-guest-${{ matrix.replica }}
+          name: pi-isolated-guest-${{ matrix.replica }}
           path: work/evidence/
           retention-days: 30

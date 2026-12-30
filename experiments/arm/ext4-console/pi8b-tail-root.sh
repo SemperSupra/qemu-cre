@@ -261,14 +261,14 @@ read_mem() {
   done < "$1"
   return 1
 }
-irq_snapshot() {
+irq_snapshot() (
   while read -r irq a b c d controller line edge label; do
     case "$controller:$line:$label" in
       "ARMCTRL-level:50:DMA IRQ"|"ARMCTRL-level:52:DMA IRQ"|"ARMCTRL-level:88:mmc0")
         printf 'CRE_R5_IRQ_%s kind=%s %s %s %s %s %s %s %s %s %s\n' "$1" "$2" "$irq" "$a" "$b" "$c" "$d" "$controller" "$line" "$edge" "$label";;
     esac
   done < /proc/interrupts
-}
+)
 read_disk() {
   while read -r major minor dev rest; do
     if test "$dev" = mmcblk0; then
