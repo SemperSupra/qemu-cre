@@ -1,0 +1,3 @@
+# TMP105 routing contrast
+
+MIT. Synthetic Pi 3B guest fixture. Use the pinned pi8b-tail workflow in guest mode on this experiment branch. Dependencies and kernel inputs follow the original registered-bus workflow. The only configured Linux adapter is bus 1. Before resume, QMP assigns 12000, 23500 and 34000 millidegrees Celsius to three distinct emulated sensors and reads each property back. Expect exactly one hwmon record at 1-0050 with two 23500 values, no successful read at 0x51 and clean device removal. Check fio/qmp.jsonl and fio/uart1 alongside the provider result. Any mismatch holds qualification. Cached reads may share a conversion. This checks routing only and makes no physical, timing or release claim.
