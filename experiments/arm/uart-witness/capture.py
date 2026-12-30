@@ -26,7 +26,7 @@ def capture(board, dest):
     run_capture(cmd, dest, observe)
 
 
-def run_capture(cmd, dest, observe, *, cpu_inventory=False, observe_pid=False):
+def run_capture(cmd, dest, observe, *, cpu_inventory=False, observe_pid=False, sensor_contrast=False):
     """Run a local fixed fixture and sample both sides of the running window."""
     dest.mkdir()
     (dest / "argv.json").write_text(json.dumps(cmd) + "\n")
@@ -54,8 +54,10 @@ def run_capture(cmd, dest, observe, *, cpu_inventory=False, observe_pid=False):
             record("rx", frame)
             return frame
 
-        def send(name, ident):
+        def send(name, ident, args=None):
             req = {"execute": name, "id": ident}
+            if args is not None:
+                req["arguments"] = args
             record("tx", req)
             proc.stdin.write(json.dumps(req).encode() + b"\n")
             while True:
@@ -64,7 +66,7 @@ def run_capture(cmd, dest, observe, *, cpu_inventory=False, observe_pid=False):
                     continue
                 if reply.get("id") != ident or "return" not in reply:
                     raise ValueError(reply)
-                return
+                return reply["return"]
 
         def size():
             return (dest / "uart0").stat().st_size
@@ -76,6 +78,12 @@ def run_capture(cmd, dest, observe, *, cpu_inventory=False, observe_pid=False):
             send("query-status", 2)
             if cpu_inventory:
                 send("query-cpus-fast", 6)
+            if sensor_contrast:
+                for bus, value in enumerate((12000, 23500, 34000)):
+                    prop = dict(path=f"/machine/peripheral/temp{bus}", property="temperature")
+                    send("qom-set", 10+2*bus, dict(prop, value=value))
+                    if send("qom-get", 11+2*bus, prop) != value:
+                        raise ValueError("TMP105 QOM readback")
             record("before_bytes", size())
             send("cont", 3)
             if observe_pid:
