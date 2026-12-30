@@ -1,0 +1,3 @@
+# Pi 3B fixed-seed replication
+
+Two standard Ubuntu jobs on the same revision build the guest experiment with PYTHONHASHSEED=0. Compare trial.sha256 across both original archives, check guest-runtime-after.txt, module hashes, kernel, donor and package receipts, separate boot IDs, the TMP105 values in QMP and hwmon, and warm/direct IRQ windows. Read-window statistics are observations, not equality conditions. A provider success alone cannot establish reproducibility. The SDIO guest build differs from the earlier isolated release build configuration. Its hash need only agree across the matched jobs here. No hardware allocation or release approval.

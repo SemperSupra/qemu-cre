@@ -94,15 +94,21 @@ cmd=args_for(board,"original")
 cmd[0]=str(Path("../bin/fixed",cmd[0]).resolve())
 if os.environ.get("PI_TAIL_ORDER") == "guest":
     for bus in range(3):
-        cmd += ["-device",f"tmp105,address=0x50,bus=i2c-bus.{bus}"]
+        cmd += ["-device",f"tmp105,id=temp{bus},address=0x50,bus=i2c-bus.{bus}"]
 i=cmd.index("-append")+1
 cmd[i]=cmd[i].replace("ttyAMA1","ttyS0")+" 8250.nr_uarts=1 cresoak="+mode
 # No high-volume controller trace during disk workloads; count qualification is a separate workcell.
-run_capture(cmd,d,lambda record,size,pid:observe(d,record,pid),cpu_inventory=True,observe_pid=True)
+run_capture(cmd,d,lambda record,size,pid:observe(d,record,pid),cpu_inventory=True,observe_pid=True,sensor_contrast=os.environ.get("PI_TAIL_ORDER")=="guest")
 check(card_hash()==card and digest(Path("board.dtb").read_bytes())==orig,"input drift")
 (d/"after.sha256").write_text(card)
 rows=list(map(json.loads,(d/"qmp.jsonl").read_text().splitlines()))
 b=(d/"uart1").read_bytes()
+if os.environ.get("PI_TAIL_ORDER")=="guest":
+    lines=b.replace(b"\r",b"").splitlines()
+    reads=[line for line in lines if line.startswith(b"CRE_GUEST_I2C_READ ")]
+    check(len(reads)==1 and re.fullmatch(rb"CRE_GUEST_I2C_READ path=/sys/bus/i2c/devices/1-0050/hwmon/hwmon[0-9]+/temp1_input first=23500 second=23500",reads[0]),"bus 1 temperature")
+    check([x for x in lines if x.startswith(b"CRE_GUEST_I2C_ABSENT_ADDRESS_READ_COUNT ")]==[b"CRE_GUEST_I2C_ABSENT_ADDRESS_READ_COUNT /sys/bus/i2c/devices/i2c-1 count=0"],"negative address")
+    check(b"CRE_GUEST_I2C_CLEANUP_UNAVAILABLE" not in b,"sensor cleanup")
 check(not any(r.get("rx",{}).get("event")=="RESET" for r in rows),"reset")
 check([r["exit"] for r in rows if "exit" in r]==[0],"clean host exit")
 check([r["window"]["complete"] for r in rows if "window" in r]==[True],"terminal window")
