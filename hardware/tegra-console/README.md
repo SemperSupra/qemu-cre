@@ -36,3 +36,10 @@ Sources for independent implementation and profile inventory
   profiles.py reconstructs six AArch64 ioctl constants from measured fields.
   This checks historical reference consistency only. No ioctl is issued.
   T194, T234 and T264 must supply separate evidence.
+
+The maxwell-reference job independently assembles the pinned public R01,
+R76, R77 and R78 Go sources from SemperSupra/agent-dispatch in disposable
+runner storage. Go 1.22+ and the race detector execute a fixed five-word
+compare/add/store reference over 3,552 input combinations. This is a CPU
+oracle for future T210 guest comparisons. It does not schedule GPU work or
+qualify another generation. No donor files are redistributed in this PR.
