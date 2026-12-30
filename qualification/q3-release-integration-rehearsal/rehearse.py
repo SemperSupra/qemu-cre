@@ -98,6 +98,18 @@ def result_counts(doc,kind):
     require(all(x["result"]=="PASS_SCOPED" if x["case"] in ("valid_shape","valid") else x["result"] in ("FAIL","INCOMPLETE") for x in rows),"producer disposition")
     if kind=="review":require(doc["negative_refusals"]==26 and doc["false_accepts"]==[],"producer subprocess result")
     return {"cases":n,"positives":2,"negatives":n-2}
+NOTICE_REF="40931bac327d521fef3617765b65e704d0eec8f0"
+NOTICE_PATH="docs/stock-graphics/LICENSE.md"
+NOTICE_SHA="b75b9323d51cbeda377da0c233842a73f1de8ae4ae32fc6c41ce8149b18010f9"
+
+def check_notice(rows, data):
+    require(sha(data)==NOTICE_SHA, "exact scoped notice")
+    recorded=re.findall(r"^(90|92) ([0-9a-f]{64}) (\S+)$",data.decode(),re.M)
+    expected=[("90" if x["head"]==PRODUCER else "92",x["sha256"],x["path"])
+              for x in rows if x["license_evidence"]=="NO_INDIVIDUAL_MARKING_OBSERVED"]
+    require(len(expected)==14 and recorded==expected, "uncovered or additional path")
+    return len(expected)
+
 def rehearse(m,out):
     rows=validate(m);controls=selftest(m)
     require(git("merge-base",PRODUCER,CONSUMER).decode().strip()==BASE,"source root mismatch")
@@ -106,6 +118,13 @@ def rehearse(m,out):
         changes=git("diff","--name-status",BASE,h).decode().splitlines()
         expected={x["path"] for x in rows if x["head"]==h}
         require(len(changes)==len(expected) and all(line.startswith("A\t") for line in changes) and {line[2:] for line in changes}==expected,"add-only source inventory")
+    notice=git("show",NOTICE_REF+":"+NOTICE_PATH)
+    covered=check_notice(rows,notice)
+    for reason,items,data in [("changed_notice",rows,notice+b" "),("changed_scope",rows[1:],notice)]:
+        try:check_notice(items,data)
+        except ValueError:controls.append(reason)
+        else:raise ValueError("unexpected notice acceptance")
+    (out/"LICENSE.md").write_bytes(notice)
     mode="optimized" if sys.flags.optimize else "normal"
     with tempfile.TemporaryDirectory(prefix="q3-union-") as tmp:
         tmp=pathlib.Path(tmp);tree=tmp/"tree";tree.mkdir()
@@ -120,6 +139,11 @@ def rehearse(m,out):
             target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(b)
         for x in sorted(rows,key=lambda y:y["path"]):
             check_bytes(x,(tree/x["path"]).read_bytes())
+        scoped=tree/NOTICE_PATH
+        require(not scoped.exists(),"notice overlap")
+        scoped.parent.mkdir(parents=True,exist_ok=True)
+        scoped.write_bytes(notice)
+        check_notice(rows,scoped.read_bytes())
         root_notices=[n for n in ("LICENSE","LICENSE.md","LICENSE.txt","COPYING","COPYING.LIB","NOTICE") if (tree/n).exists()]
         old=tmp/"old-check.py";old.write_bytes(git("show",LEGACY+":qualification/q3-release-consumer/check.py"))
         require(sha(old.read_bytes())==m["old_check_sha256"],"legacy consumer source")
@@ -139,7 +163,7 @@ def rehearse(m,out):
         for name,cmd in args:
             raw=execute(cmd,tree,env,out/(name+".json"))
             counts[name]=result_counts(json.loads(raw),name)
-        disposition={"scope":m["scope"],"mode":mode,"base":BASE,"producer":PRODUCER,"consumer":CONSUMER,"verified_paths":len(rows),"overlap":0,"license_evidence":dict(Counter(x["license_evidence"] for x in rows)),"root_notice_names_observed":root_notices,"source_rights":"OWNER_REVIEW_REQUIRED","go_test":"PASS","go_build":"PASS","registry":"PASS_OFFLINE_ONLY","suites":counts,"negative_controls":controls,"workspace":"NOT_CONNECTED","release_authorized":False,"physical_qualified":False}
+        disposition={"scope":m["scope"],"mode":mode,"base":BASE,"producer":PRODUCER,"consumer":CONSUMER,"verified_paths":len(rows),"overlap":0,"license_evidence":dict(Counter(x["license_evidence"] for x in rows)),"root_notice_names_observed":root_notices,"source_rights":"MIT_ORIGINAL_CONTRIBUTIONS_ONLY","notice_ref":NOTICE_REF,"notice_sha256":NOTICE_SHA,"scoped_files":covered,"upstream_terms_preserved":True,"go_test":"PASS","go_build":"PASS","registry":"PASS_OFFLINE_ONLY","suites":counts,"negative_controls":controls,"workspace":"NOT_CONNECTED","release_authorized":False,"physical_qualified":False}
         (out/"receipt.json").write_text(json.dumps(disposition,sort_keys=True)+"\n")
         print(json.dumps(disposition,sort_keys=True))
 def main():
