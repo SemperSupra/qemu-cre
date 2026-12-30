@@ -110,6 +110,8 @@ def check_notice(rows, data):
     require(len(expected)==14 and recorded==expected, "uncovered or additional path")
     return len(expected)
 
+INTEGRATION_BASE="933abd21bd0e686af32e4639321b8d087b0b38f4"
+
 def rehearse(m,out):
     rows=validate(m);controls=selftest(m)
     require(git("merge-base",PRODUCER,CONSUMER).decode().strip()==BASE,"source root mismatch")
@@ -118,6 +120,10 @@ def rehearse(m,out):
         changes=git("diff","--name-status",BASE,h).decode().splitlines()
         expected={x["path"] for x in rows if x["head"]==h}
         require(len(changes)==len(expected) and all(line.startswith("A\t") for line in changes) and {line[2:] for line in changes}==expected,"add-only source inventory")
+    require(git("merge-base",BASE,INTEGRATION_BASE).decode().strip()==BASE,"main ancestry")
+    require(git("rev-parse",NOTICE_REF+"^").decode().strip()==INTEGRATION_BASE,"notice parent")
+    require(set(git("diff","--name-only",INTEGRATION_BASE,NOTICE_REF).decode().splitlines())==
+            {NOTICE_PATH,"docs/stock-graphics/verify_notice.py"},"unexpected notice additions")
     notice=git("show",NOTICE_REF+":"+NOTICE_PATH)
     covered=check_notice(rows,notice)
     for reason,items,data in [("changed_notice",rows,notice+b" "),("changed_scope",rows[1:],notice)]:
@@ -130,7 +136,7 @@ def rehearse(m,out):
         tmp=pathlib.Path(tmp);tree=tmp/"tree";tree.mkdir()
         archive=tmp/"base.tar"
         with archive.open("wb") as w:
-            subprocess.run(["git","archive",BASE],stdout=w,check=True,timeout=90)
+            subprocess.run(["git","archive",NOTICE_REF],stdout=w,check=True,timeout=90)
         subprocess.run(["tar","-xf",str(archive),"-C",str(tree)],check=True,timeout=90)
         for x in rows:
             require(git("rev-parse",x["head"]+":"+x["path"]).decode().strip()==x["blob"],"Git blob identity")
@@ -140,9 +146,7 @@ def rehearse(m,out):
         for x in sorted(rows,key=lambda y:y["path"]):
             check_bytes(x,(tree/x["path"]).read_bytes())
         scoped=tree/NOTICE_PATH
-        require(not scoped.exists(),"notice overlap")
-        scoped.parent.mkdir(parents=True,exist_ok=True)
-        scoped.write_bytes(notice)
+        require(scoped.is_file() and not scoped.is_symlink(),"missing integrated notice")
         check_notice(rows,scoped.read_bytes())
         root_notices=[n for n in ("LICENSE","LICENSE.md","LICENSE.txt","COPYING","COPYING.LIB","NOTICE") if (tree/n).exists()]
         old=tmp/"old-check.py";old.write_bytes(git("show",LEGACY+":qualification/q3-release-consumer/check.py"))
@@ -163,7 +167,7 @@ def rehearse(m,out):
         for name,cmd in args:
             raw=execute(cmd,tree,env,out/(name+".json"))
             counts[name]=result_counts(json.loads(raw),name)
-        disposition={"scope":m["scope"],"mode":mode,"base":BASE,"producer":PRODUCER,"consumer":CONSUMER,"verified_paths":len(rows),"overlap":0,"license_evidence":dict(Counter(x["license_evidence"] for x in rows)),"root_notice_names_observed":root_notices,"source_rights":"MIT_ORIGINAL_CONTRIBUTIONS_ONLY","notice_ref":NOTICE_REF,"notice_sha256":NOTICE_SHA,"scoped_files":covered,"upstream_terms_preserved":True,"go_test":"PASS","go_build":"PASS","registry":"PASS_OFFLINE_ONLY","suites":counts,"negative_controls":controls,"workspace":"NOT_CONNECTED","release_authorized":False,"physical_qualified":False}
+        disposition={"scope":m["scope"],"mode":mode,"base":BASE,"integration_base":INTEGRATION_BASE,"assembled_from":NOTICE_REF,"producer":PRODUCER,"consumer":CONSUMER,"verified_paths":len(rows),"overlap":0,"license_evidence":dict(Counter(x["license_evidence"] for x in rows)),"root_notice_names_observed":root_notices,"source_rights":"MIT_ORIGINAL_CONTRIBUTIONS_ONLY","notice_ref":NOTICE_REF,"notice_sha256":NOTICE_SHA,"scoped_files":covered,"upstream_terms_preserved":True,"go_test":"PASS","go_build":"PASS","registry":"PASS_OFFLINE_ONLY","suites":counts,"negative_controls":controls,"workspace":"NOT_CONNECTED","release_authorized":False,"physical_qualified":False}
         (out/"receipt.json").write_text(json.dumps(disposition,sort_keys=True)+"\n")
         print(json.dumps(disposition,sort_keys=True))
 def main():
