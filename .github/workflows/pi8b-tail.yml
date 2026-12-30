@@ -1,7 +1,7 @@
-name: Pi guest I2C registered-bus discovery and sensor transaction
+name: Pi 3B read-window interrupt correlation
 on:
   push:
-    branches: [rdte/pi-guest-i2c-bus-discovery-20261223]
+    branches: [rdte/pi-read-irq-20261230]
 permissions:
   contents: read
   actions: read
@@ -55,9 +55,13 @@ jobs:
         env:
           PI_TAIL_ORDER: ${{ matrix.order }}
         run: bash experiments/arm/ext4-console/pi8b-tail.sh fio
+      - name: Correlate actual Linux DMA and MMC IRQ windows
+        run: |
+          set -euo pipefail
+          python3 experiments/arm/ext4-console/read_irq.py work/evidence/fio/uart1 | tee work/evidence/read-irq.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pi-guest-i2c-bus-discovery
+          name: pi-read-irq
           path: work/evidence/
           retention-days: 30

@@ -1,0 +1,3 @@
+# Pi 3B Linux read-window experiment
+
+Run read_irq.py with the fio/uart1 transcript from the dedicated workflow. Python standard library only, MIT. The pinned guest exports four CPU counters per ARMCTRL line. Lines 50 and 52 are DMA, 88 is mmc0. Sample these around each verified 4 MiB read. Keep windows with background activity in the raw report. Compare only ordered warm/direct pairs with zero vs 64 reads and zero vs 8192 sectors. Require three complete matching pairs to admit a report. A count of direct_higher equal to zero is a valid observation. This is a fixed-order association experiment. Background writes, console effects and interrupt coalescing preclude causal or timing claims. No physical target or runtime admission.
