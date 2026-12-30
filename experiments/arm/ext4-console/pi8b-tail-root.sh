@@ -261,6 +261,14 @@ read_mem() {
   done < "$1"
   return 1
 }
+irq_snapshot() {
+  while read -r irq a b c d controller line edge label; do
+    case "$controller:$line:$label" in
+      "ARMCTRL-level:50:DMA IRQ"|"ARMCTRL-level:52:DMA IRQ"|"ARMCTRL-level:88:mmc0")
+        printf 'CRE_R5_IRQ_%s kind=%s %s %s %s %s %s %s %s %s %s\n' "$1" "$2" "$irq" "$a" "$b" "$c" "$d" "$controller" "$line" "$edge" "$label";;
+    esac
+  done < /proc/interrupts
+}
 read_disk() {
   while read -r major minor dev rest; do
     if test "$dev" = mmcblk0; then
@@ -338,11 +346,13 @@ worker() {
             read -r up rest < /proc/uptime
             echo "CRE_READ_BEGIN kind=$kind uptime=$up"
             if test "$tracing" = 1; then echo "CRE_R4_BEGIN $kind" > "$trdir/trace_marker"; fi
+            irq_snapshot BEFORE "$kind"
             echo "CRE_READ_DISK_BEFORE kind=$kind $(read_disk /proc/diskstats)"
             read -r cpu < /proc/stat
             echo "CRE_R3_CPU_BEFORE kind=$kind $cpu"
             timeout 90 fio --name=cre-cycle --filename="$file" --size=4m --bs=64k --rw=write --ioengine=sync --direct="$direct" --invalidate="$invalidate" --fdatasync=0 --verify=crc32c --verify_only=1 --do_verify=1 --verify_fatal=1 --output-format=terse || return 1
             echo "CRE_READ_DISK_AFTER kind=$kind $(read_disk /proc/diskstats)"
+            irq_snapshot AFTER "$kind"
             read -r cpu < /proc/stat
             echo "CRE_R3_CPU_AFTER kind=$kind $cpu"
             read -r up rest < /proc/uptime
