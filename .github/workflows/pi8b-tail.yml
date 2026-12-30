@@ -1,7 +1,7 @@
-name: Pi 3B read-window interrupt correlation
+name: Pi 3B fixed-seed guest sensor and IRQ replication
 on:
   push:
-    branches: [rdte/pi-read-irq-20261230]
+    branches: [rdte/pi-seeded-guest-20261230]
 permissions:
   contents: read
   actions: read
@@ -11,9 +11,10 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         order: [guest]
+        replica: [a, b]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -53,8 +54,14 @@ jobs:
         run: bash experiments/arm/ext4-console/pi-guest-i2c-modules.sh
       - name: Run matched read-tail or guest-driver diagnostic
         env:
+          PYTHONHASHSEED: "0"
           PI_TAIL_ORDER: ${{ matrix.order }}
-        run: bash experiments/arm/ext4-console/pi8b-tail.sh fio
+        run: |
+          set -euo pipefail
+          mkdir -p work/evidence
+          printf '%s\n' "$PYTHONHASHSEED" > work/evidence/build-seed.txt
+          bash experiments/arm/ext4-console/pi8b-tail.sh fio
+          sha256sum -c work/evidence/trial.sha256 > work/evidence/guest-runtime-after.txt
       - name: Correlate actual Linux DMA and MMC IRQ windows
         run: |
           set -euo pipefail
@@ -62,6 +69,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pi-read-irq
+          name: pi-seeded-guest-${{ matrix.replica }}
           path: work/evidence/
           retention-days: 30
