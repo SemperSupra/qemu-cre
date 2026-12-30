@@ -80,6 +80,25 @@ class Contract(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn("native version/retirement", r.stderr)
 
+    def test_receipt_identity_and_types(self):
+        for label in ("unknown", "schema", "mixed", "digest", "reset", "counter"):
+            s, c = fixture(FINAL, "stock"), fixture(FINAL, "candidate")
+            if label == "unknown":
+                s["cell"] = c["cell"] = "timer-unassigned"
+            elif label == "schema":
+                s["schema"] = True
+            elif label == "mixed":
+                s["subject"]["sham"]["binary_sha256"] = "3"*64
+            elif label == "digest":
+                for mode in ("sham", "reset"):
+                    s["subject"][mode]["binary_sha256"] = "z"*64
+            elif label == "reset":
+                c["subject"]["reset"]["reset"] = 1
+            else:
+                c["subject"]["reset"]["ack"][0] = False
+            with self.subTest(label=label):
+                self.assertNotEqual(self.invoke(FINAL, s, c).returncode, 0)
+
     def test_unknown_and_missing_pin(self):
         s, c = fixture(FINAL, "stock"), fixture(FINAL, "candidate")
         for pin in ("", "11.2.0", "a"*40, FINAL.upper(), FINAL[:-1]):
