@@ -43,7 +43,10 @@ for soc, base in [(210, 0x70006000), (194, 0x3100000),
                         replies = []
                         for line, _ in ops:
                             conn.sendall((line + "\n").encode())
-                            replies.append(stream.readline().decode().strip())
+                            reply = stream.readline()
+                            if not reply:
+                                raise RuntimeError((soc, line, proc.poll()))
+                            replies.append(reply.decode().strip())
             finally:
                 proc.terminate()
                 log = proc.communicate(timeout=5)[1]

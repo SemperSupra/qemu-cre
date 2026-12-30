@@ -17,8 +17,8 @@ System tests require successful execution on all four machine types.
 | cre-t234 | Orin Nano and AGX Orin including Industrial | UARTA 0x03100000 |
 | cre-t264 | Thor T4000 and T5000 | one UTC TX bank 0x0c4e0000 |
 
-Profiles describe scope only. Super is a kit configuration. The fixtures have
-no CPU and no DRAM. UARTA is a probe point, not a claim about carrier console
+Profiles describe scope only. Super is a kit configuration. The fixtures use
+one generic Cortex-A57 and 1 MiB scratch RAM at zero for probing only. UARTA is a probe point, not a claim about carrier console
 routing. Four-byte register spacing, immediate TX drain and zeroed reset state
 are model assumptions. Only the first 64 bytes of UARTA are mapped. UTC has
 enable, data, empty and occupancy only. No RX, IRQ, DMA, BPMP or clock model.
@@ -43,3 +43,8 @@ runner storage. Go 1.22+ and the race detector execute a fixed five-word
 compare/add/store reference over 3,552 input combinations. This is a CPU
 oracle for future T210 guest comparisons. It does not schedule GPU work or
 qualify another generation. No donor files are redistributed in this PR.
+
+Run bash guest.sh /path/to/qemu-system-aarch64 with AArch64 GNU binutils,
+GNU timeout and Bash. Two independent TCG cold starts per fixture must
+observe the exact TX pair after a guest status read. The guest waits at
+WFI and the harness requires timeout exit 124. This does not test warm reset.

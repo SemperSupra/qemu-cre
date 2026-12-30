@@ -35,13 +35,14 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libglib2.0-dev libpixman-1-dev libfdt-dev ninja-build python3-venv
+          sudo apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu libglib2.0-dev libpixman-1-dev libfdt-dev ninja-build python3-venv
           cp hardware/tegra-console/{console.h,fixture.c} upstream-build/hw/arm/
           cd upstream-build
           sed -i "/^hw_arch +=/i arm_ss.add(files('fixture.c'))" hw/arm/meson.build
           ./configure --target-list=aarch64-softmmu --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-tools --enable-tcg --disable-kvm --without-default-devices
           ninja -C build -j4 qemu-system-aarch64
           python3 ../hardware/tegra-console/qtest.py build/qemu-system-aarch64
+          bash ../hardware/tegra-console/guest.sh build/qemu-system-aarch64
   maxwell-reference:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
