@@ -1,4 +1,4 @@
-name: Q3 disposable release source-union rehearsal
+name: Q3 current tree integration rehearsal
 on:
   pull_request:
     paths:
@@ -41,6 +41,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: q3-release-rehearsal-${{ matrix.mode }}
+          name: q3-current-rehearsal-${{ matrix.mode }}
           path: evidence/
           retention-days: 30
