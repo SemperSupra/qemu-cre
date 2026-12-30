@@ -1,0 +1,44 @@
+name: CRE Tegra console
+on:
+  push:
+    branches: [cre-tegra-console-r1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          cd hardware/tegra-console
+          gcc -Wall -Wextra -Werror -fsanitize=address,undefined test.c -o /tmp/model
+          /tmp/model
+          gcc -Wall -Wextra -Werror -O3 -DNDEBUG test.c -o /tmp/fast
+          /tmp/fast
+          python3 profiles.py
+  qtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/qemu
+          ref: ae35f033b874c627d81d51070187fbf55f0bf1a7
+          path: upstream-build
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libpixman-1-dev libfdt-dev ninja-build python3-venv
+          cp hardware/tegra-console/{console.h,fixture.c} upstream-build/hw/arm/
+          cd upstream-build
+          sed -i "/^hw_arch +=/i arm_ss.add(files('fixture.c'))" hw/arm/meson.build
+          ./configure --target-list=aarch64-softmmu --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-tools --enable-tcg --disable-kvm --without-default-devices
+          ninja -C build -j4 qemu-system-aarch64
+          python3 ../hardware/tegra-console/qtest.py build/qemu-system-aarch64
