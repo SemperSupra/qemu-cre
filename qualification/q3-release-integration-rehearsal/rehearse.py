@@ -59,8 +59,37 @@ def execute(args,cwd,env,log,timeout=180):
     log.write_bytes(p.stdout+p.stderr)
     require(p.returncode==0,"command failed: "+str(args[0])+" "+log.name)
     return p.stdout
+# Independent case inventories for the pinned suites. Counts alone miss
+# a repeated block, or a negative substituted for another negative.
+CASES = {
+    "group": """valid_shape null_frames string_frames short_frames boolean_exit
+        nonzero_mismatch boolean_mismatch bad_digest wrong_file wrong_pixel_count
+        hardware_flag missing_cursor float_bytes float_pixels false_byte_exact
+        numeric_byte_exact missing_result child_error""".split(),
+    "review": """valid wrong_2d_cell wrong_virgl_cell missing_2d_cell missing_virgl_cell
+        wrong_geometry mixed_geometry conflicting_cursor duplicate_exit duplicate_hardware
+        boolean_exit negative_mismatch missing_result nonzero_child""".split(),
+    "consumer": """exact formatting schema id workstream product kind interface availability
+        qualification classification description scope source_repository source_commit
+        source_pr source_extra source_missing evidence_url0 evidence_url1 claim0 claim1
+        evidence_extra evidence_missing evidence_reordered unknown duplicate_top
+        duplicate_nested trailing nonfinite""".split(),
+}
+
 def result_counts(doc,kind):
     rows=doc["cases"]
+    require(type(rows) is list and kind in CASES, "known suite and array")
+    if kind == "consumer":
+        require(Counter(x["case"] for x in rows)==Counter(CASES[kind]), "consumer inventory")
+        for x in rows:
+            expected=x["case"] in ("exact","formatting")
+            require(x["accepted"] is expected and x["expected"] is expected, "consumer verdict")
+    else:
+        require(all(type(x["block"]) is int for x in rows), "integer block")
+        required=Counter((b,name) for b in (1,2) for name in CASES[kind])
+        require(Counter((x["block"],x["case"]) for x in rows)==required, "producer inventory")
+        if kind=="review":
+            require(all(x["accepted"] is (x["case"]=="valid") for x in rows), "review verdict")
     if kind=="consumer":
         require(len(rows)==30 and sum(x["accepted"] is True for x in rows)==2 and all(x["accepted"]==x["expected"] and x["connected"] is False for x in rows),"offline consumer result")
         return {"cases":30,"positives":2,"negatives":28,"not_connected":True}
