@@ -60,7 +60,7 @@ else:
             check(all(type(r[k]) is int for k in ("response","flags","fence","used_id","used_len","used_index")),"command field type")
             expected=0x1205 if variant=="candidate" and r["label"] in ("transfer-short-blue","transfer-offset-end") else 0x1100
             check(r["response"]==expected,variant+" "+r["label"]+" response")
-            check(r["flags"]&1 and r["fence"]==0x1300+i and r["used_id"]==0 and r["used_len"]==24 and r["used_index"]==i+1 and r["cross_equal"] is True,"fence/readback "+r["label"])
+            check(r["flags"]==1 and r["fence"]==0x1300+i and r["used_id"]==0 and r["used_len"]==24 and r["used_index"]==i+1 and r["cross_equal"] is True,"fence/readback "+r["label"])
         frame(subject["initial"],red,"initial")
         frame(subject["after_short"],blue*16+red[48:] if variant=="stock" else red,variant+" short")
         frame(subject["recovered"],green,"recovery")
