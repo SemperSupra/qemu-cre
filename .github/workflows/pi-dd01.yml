@@ -1,0 +1,31 @@
+name: Pi DD01 synthetic filesystem
+on:
+  push:
+    branches: [rdte/pi-dd01-20270101]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -eu
+          dpkg-query -W e2fsprogs > versions.txt
+          sha256sum experiments/arm/disk-repro/check.py >> versions.txt
+          python3 experiments/arm/disk-repro/check.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dd01-${{ matrix.replica }}
+          path: |
+            receipt.json
+            versions.txt
+          retention-days: 30
