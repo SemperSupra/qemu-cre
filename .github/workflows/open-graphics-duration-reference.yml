@@ -1,0 +1,88 @@
+name: Public graphics bounded CPU duration observation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/open-graphics-duration-reference.yml'
+permissions:
+  contents: read
+jobs:
+  duration:
+    name: CPU duration (${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [gl, vk]
+    defaults:
+      run:
+        shell: bash
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      vblank_mode: '0'
+      API: ${{ matrix.api }}
+    steps:
+      - name: Install public benchmark packages
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          apt-get update > evidence/apt-update.txt 2>&1
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends glmark2-x11 vkmark mesa-utils mesa-vulkan-drivers vulkan-tools libgl1-mesa-dri xvfb xauth python3 > evidence/apt-install.txt 2>&1
+          dpkg-query -W > evidence/package-inventory.txt
+          uname -a > evidence/kernel.txt
+          cat /proc/cpuinfo > evidence/cpu.txt
+      - name: Bounded continuous ordinary scene
+        run: |
+          set -euo pipefail
+          if [ "$API" = gl ]; then
+              xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' glxinfo -B > evidence/backend.txt 2>&1
+              grep -i 'OpenGL renderer string: .*llvmpipe' evidence/backend.txt
+          else
+              shopt -s nullglob
+              icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+              test "${#icds[@]}" = 1
+              export VK_DRIVER_FILES="${icds[0]}"
+              xvfb-run -a -s '-screen 0 1024x768x24 +extension GLX' vulkaninfo --summary > evidence/backend.txt 2>&1
+              grep -i 'deviceName.*llvmpipe' evidence/backend.txt
+              grep 'PHYSICAL_DEVICE_TYPE_CPU' evidence/backend.txt
+          fi
+          python3 - <<'PY'
+          import json,math,os,pathlib,re,subprocess,time
+          p=pathlib.Path("evidence");api=os.environ["API"]
+          prefix=["timeout","90s","xvfb-run","-a","-s","-screen 0 1024x768x24 +extension GLX"]
+          command=prefix+(["glmark2","--size","640x480","--off-screen","--frame-end","finish","-b","build:duration=30.0"] if api=="gl" else ["vkmark","--winsys","xcb","--size","640x480","--present-mode","immediate","-b","vertex:duration=30.0"])
+          samples=[]
+          with (p/"benchmark.txt").open("w") as log:
+              t0=time.monotonic()
+              proc=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT)
+              while proc.poll() is None:
+                  samples.append({"elapsed_seconds":round(time.monotonic()-t0,3),"wrapper_alive":True})
+                  try: proc.wait(timeout=5)
+                  except subprocess.TimeoutExpired: pass
+              elapsed=time.monotonic()-t0
+              rc=proc.returncode
+          raw=(p/"benchmark.txt").read_text(errors="replace")
+          scene="build" if api=="gl" else "vertex"
+          vals=re.findall(r"\["+scene+r"\] duration=30\.0:\s+FPS:\s*([0-9]+(?:\.[0-9]+)?)",raw)
+          fps=float(vals[0]) if len(vals)==1 else None
+          good=rc==0 and 29<=elapsed<=90 and len(samples)>=6 and fps is not None and math.isfinite(fps) and fps>0
+          result={"result":"PASS" if good else "FAIL","scope":"host CPU 30-second requested scene duration observation only; wrapper liveness, not GPU or per-frame latency","hardware_qualified":False,"api":api,"scene":scene,"size":"640x480","requested_scene_seconds":30,"elapsed_seconds":elapsed,"exit":rc,"aggregate_fps":fps,"wrapper_samples":samples,"command":command}
+          (p/"result.json").write_text(json.dumps(result,indent=2)+"\n")
+          raise SystemExit(0 if good else 1)
+          PY
+      - name: Preserve setup diagnostics
+        if: always()
+        run: |
+          mkdir -p evidence
+          if [ ! -s evidence/result.json ]; then
+            printf '{"result":"FAIL","hardware_qualified":false,"reason":"setup_or_reference_missing"}\n' > evidence/result.json
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: open-graphics-duration-${{ matrix.api }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
