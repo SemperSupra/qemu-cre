@@ -1,0 +1,49 @@
+name: EM primitive R4 synthetic qualification
+on:
+  push:
+    branches: [em-primitives-r4-20261223]
+    paths:
+      - 'qualification/emulator-primitives-r4/**'
+      - '.github/workflows/em-primitives-r4.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: EM-${{ matrix.cell }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [causal, timing, ranges, native]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install public QEMU package
+        if: matrix.cell == 'native'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          qemu-system-aarch64 --version
+      - name: Run exact candidate and independent receipt oracle
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 qualification/emulator-primitives-r4/qual.py "$CELL" --out evidence/receipt.json
+          python3 qualification/emulator-primitives-r4/validate.py evidence/receipt.json
+          if [ "$CELL" != native ]; then
+            python3 -O qualification/emulator-primitives-r4/qual.py "$CELL" --out evidence/optimized.json
+            cmp evidence/receipt.json evidence/optimized.json
+          fi
+          git rev-parse HEAD > evidence/head.txt
+          sha256sum qualification/emulator-primitives-r4/qual.py qualification/emulator-primitives-r4/validate.py > evidence/source.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: em-r4-${{ matrix.cell }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
