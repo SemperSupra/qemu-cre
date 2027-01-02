@@ -1,0 +1,141 @@
+name: Ordinary runner application acceleration refresh
+on:
+  pull_request:
+    paths:
+      - 'qualification/runner-acceleration-refresh/**'
+      - '.github/workflows/runner-acceleration-refresh.yml'
+permissions:
+  contents: read
+jobs:
+  unix-cpu:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Fixed ordinary vector addition
+        shell: bash
+        run: |
+          set -o pipefail
+          (
+            uname -sm
+            cc --version | head -n 1
+            if [[ "$(uname -s)" == Darwin ]]; then
+              sw_vers -productVersion
+              cc -O2 -Wall -Wextra qualification/runner-acceleration-refresh/cpu.c -framework Accelerate -o "$RUNNER_TEMP/cpu"
+            else
+              lscpu | grep -E '^(Architecture:|Model name:|Flags:|Features:)' || true
+              cc -O2 -Wall -Wextra qualification/runner-acceleration-refresh/cpu.c -o "$RUNNER_TEMP/cpu"
+            fi
+            "$RUNNER_TEMP/cpu"
+          ) 2>&1 | tee "$RUNNER_TEMP/cpu.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cpu-${{ matrix.runner }}
+          path: ${{ runner.temp }}/cpu.txt
+          retention-days: 7
+          if-no-files-found: warn
+  native-metal:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        runner: [macos-26, xcode-27, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Offscreen triangle draw on Metal device
+        shell: bash
+        run: |
+          set -o pipefail
+          (
+            uname -sm
+            sw_vers -productVersion
+            xcodebuild -version
+            xcrun swiftc qualification/runner-acceleration-refresh/metal.swift -framework Metal -o "$RUNNER_TEMP/metal"
+            "$RUNNER_TEMP/metal"
+          ) 2>&1 | tee "$RUNNER_TEMP/metal.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: metal-${{ matrix.runner }}
+          path: ${{ runner.temp }}/metal.txt
+          retention-days: 7
+          if-no-files-found: warn
+  mac-vulkan:
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+    steps:
+      - name: Resolve ordinary public Vulkan utilities
+        shell: bash
+        run: |
+          set -o pipefail
+          (
+            uname -sm
+            sw_vers -productVersion
+            brew list --versions vulkan-tools molten-vk vulkan-loader || true
+            if ! command -v vulkaninfo >/dev/null || ! brew list --versions molten-vk >/dev/null; then
+              brew install --force-bottle vulkan-tools
+            fi
+            brew list --versions vulkan-tools molten-vk vulkan-loader
+          ) 2>&1 | tee "$RUNNER_TEMP/vulkan-setup.txt"
+      - name: Enumerate actual MoltenVK driver via ordinary Vulkan API
+        shell: bash
+        run: |
+          set -o pipefail
+          (
+            icd="$(brew --prefix molten-vk)/share/vulkan/icd.d/MoltenVK_icd.json"
+            test -f "$icd" || { echo "VULKAN_NO_KNOWN_MOLTENVK_ICD"; exit 1; }
+            unset VK_ICD_FILENAMES VK_ADD_DRIVER_FILES
+            export VK_DRIVER_FILES="$icd"
+            vulkaninfo --summary
+          ) 2>&1 | tee "$RUNNER_TEMP/vulkan.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mac-vulkan
+          path: |
+            ${{ runner.temp }}/vulkan-setup.txt
+            ${{ runner.temp }}/vulkan.txt
+          retention-days: 7
+          if-no-files-found: warn
+  windows-cpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - name: Documented managed instruction support observations
+        shell: pwsh
+        run: |
+          $rows = [ordered]@{
+            architecture = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
+            osArchitecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+            framework = [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription
+            vectorAccelerated = [System.Numerics.Vector]::IsHardwareAccelerated
+          }
+          foreach ($n in @("X86.Sse2","X86.Avx2","X86.Avx512F","X86.Aes","X86.Fma","Arm.AdvSimd","Arm.Aes")) {
+            try {
+              $t = [Type]::GetType("System.Runtime.Intrinsics.$n, System.Private.CoreLib", $true)
+              $rows[$n] = $t.GetProperty("IsSupported").GetValue($null)
+            } catch { $rows[$n] = "UNKNOWN" }
+          }
+          $rows | ConvertTo-Json | Tee-Object -FilePath "$env:RUNNER_TEMP/windows.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-${{ matrix.runner }}
+          path: ${{ runner.temp }}/windows.json
+          retention-days: 7
+          if-no-files-found: warn
