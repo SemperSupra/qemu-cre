@@ -1,0 +1,65 @@
+name: CRE-07 ordinary host software Vulkan profile
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cre07-host-vulkan-profile.yml"
+permissions: {}
+jobs:
+  inventory:
+    name: "Host Vulkan profile (${{ matrix.os }})"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+    steps:
+      - name: Install ordinary public distribution Vulkan tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends vulkan-tools mesa-vulkan-drivers
+          cat /etc/os-release > evidence/os-release.txt
+          uname -srm > evidence/kernel.txt
+          dpkg-query -W vulkan-tools mesa-vulkan-drivers libvulkan1 > evidence/packages.txt
+          sha256sum "$(command -v vulkaninfo)" > evidence/vulkaninfo-binary.txt
+      - name: Observe standard software Vulkan profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/graphics-profile-runtime"
+          mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+          unset DISPLAY WAYLAND_DISPLAY
+          mapfile -t icds < <(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd[^/]*\.json$')
+          test "${#icds[@]}" = 1
+          export VK_ICD_FILENAMES="${icds[0]}"
+          export VK_DRIVER_FILES="$VK_ICD_FILENAMES"
+          sha256sum "$VK_ICD_FILENAMES" > evidence/icd-digest.txt
+          timeout 45s vulkaninfo --summary > evidence/summary.txt 2> evidence/summary-stderr.txt
+          timeout 60s vulkaninfo > evidence/profile.txt 2> evidence/profile-stderr.txt
+          grep -qi 'PHYSICAL_DEVICE_TYPE_CPU' evidence/summary.txt
+          grep -qi 'llvmpipe' evidence/summary.txt
+          python3 - <<'PY' | tee evidence/inventory.json
+          import json, re
+          from pathlib import Path
+          summary=Path("evidence/summary.txt").read_text()
+          profile=Path("evidence/profile.txt").read_text()
+          def first(name):
+              m=re.search(r"^\s*"+re.escape(name)+r"\s*=\s*(.+)$", summary, re.M)
+              return m.group(1).strip() if m else None
+          names=sorted(set(re.findall(r"^\s*(VK_[A-Za-z0-9_]+)\s*:\s*extension revision\s+\d+\s*$",profile,re.M)))
+          result={"scope":"host-software-profile-only","api_version":first("apiVersion"),"device_type":first("deviceType"),"device_name":first("deviceName"),"driver_version":first("driverVersion"),"driver_info":first("driverInfo"),"advertised_extension_name_count":len(names),"profile_capture":bool(names),"guest_compatibility_tested":False,"physical_gpu_qualified":False,"conformance_tested":False}
+          print(json.dumps(result,sort_keys=True))
+          if not result["api_version"] or not names: raise SystemExit("incomplete profile")
+          PY
+      - name: Preserve profile and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: host-vulkan-profile-${{ matrix.os }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
