@@ -1,0 +1,163 @@
+name: Stock Android public digest conformance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cryptolab-android-p0-digest.yml'
+permissions:
+  contents: read
+jobs:
+  sdk-public-digest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Build and exercise fixed public digest fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/public-digest-receipt"
+          mkdir -p "$receipt" "$RUNNER_TEMP/digest-build/classes" "$RUNNER_TEMP/digest-build/dex"
+          cd "$RUNNER_TEMP/digest-build"
+          printf '%s\n' 'scope=stock Android API 35 app-level public digest fixtures; not CTS' > "$receipt/scope.txt"
+          printf '%s\n' "runner_os=$RUNNER_OS" "runner_arch=$RUNNER_ARCH" "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" >> "$receipt/scope.txt"
+          java -version > "$receipt/java.txt" 2>&1
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          for pkg in platforms/android-35 build-tools/35.0.0 platform-tools emulator system-images/android-35/google_apis/x86_64; do
+            printf '\n[%s]\n' "$pkg" >> "$receipt/sdk-versions.txt"
+            cat "$ANDROID_HOME/$pkg/source.properties" >> "$receipt/sdk-versions.txt"
+          done
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.cre.publicdigest">
+            <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35"/>
+            <application android:label="Public digest fixture" android:allowBackup="false"/>
+            <instrumentation android:name=".DigestProbe" android:targetPackage="org.cre.publicdigest" android:label="Public digest conformance"/>
+          </manifest>
+          EOF
+          cat > DigestProbe.java <<'EOF'
+          package org.cre.publicdigest;
+          import android.app.Activity;
+          import android.app.Instrumentation;
+          import android.os.Bundle;
+          import android.os.Build;
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.util.Arrays;
+          public final class DigestProbe extends Instrumentation {
+            @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+            private static String hex(byte[] bytes) {
+              StringBuilder s = new StringBuilder(bytes.length * 2);
+              for (byte b : bytes) {
+                s.append(Character.forDigit((b & 255) >>> 4, 16));
+                s.append(Character.forDigit(b & 15, 16));
+              }
+              return s.toString();
+            }
+            @Override public void onStart() {
+              Bundle report = new Bundle();
+              report.putInt("sdk", Build.VERSION.SDK_INT);
+              try {
+                String[] alg = {"SHA-256","SHA-256","SHA-512","SHA-512"};
+                String[] expected = {
+                  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                  "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+                  "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+                  "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"
+                };
+                byte[] million = new byte[1000000];
+                Arrays.fill(million, (byte)'a');
+                boolean all = true;
+                for (int i = 0; i < alg.length; i++) {
+                  byte[] msg = i % 2 == 0 ? "abc".getBytes(StandardCharsets.US_ASCII) : million;
+                  String actual = hex(MessageDigest.getInstance(alg[i]).digest(msg));
+                  boolean match = expected[i].equals(actual);
+                  char first = expected[i].charAt(0) == '0' ? '1' : '0';
+                  boolean reject = !(first + expected[i].substring(1)).equals(actual);
+                  report.putString("case_" + i, actual + "|" + match + "|" + reject);
+                  all &= match && reject;
+                }
+                finish(all ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
+              } catch (Exception e) {
+                report.putString("error", e.getClass().getName());
+                finish(Activity.RESULT_CANCELED, report);
+              }
+            }
+          }
+          EOF
+          cp AndroidManifest.xml DigestProbe.java "$receipt/"
+          build="$ANDROID_HOME/build-tools/35.0.0"
+          androidjar="$ANDROID_HOME/platforms/android-35/android.jar"
+          javac -source 8 -target 8 -classpath "$androidjar" -d classes DigestProbe.java
+          "$build/d8" --lib "$androidjar" --output dex classes/org/cre/publicdigest/DigestProbe.class
+          "$build/aapt2" link -I "$androidjar" --manifest AndroidManifest.xml -o unsigned.apk
+          zip -j unsigned.apk dex/classes.dex
+          "$build/zipalign" -f 4 unsigned.apk aligned.apk
+          # Ephemeral ordinary APK signing identity, not a device or test-data key.
+          trap 'rm -f "$RUNNER_TEMP/digest-fixture-signing.p12"' EXIT
+          keytool -genkeypair -keystore "$RUNNER_TEMP/digest-fixture-signing.p12" -storetype PKCS12 -storepass fixture-only -keypass fixture-only -alias fixture -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=Public digest fixture' -noprompt
+          "$build/apksigner" sign --ks "$RUNNER_TEMP/digest-fixture-signing.p12" --ks-pass pass:fixture-only --out "$receipt/public-digest.apk" aligned.apk
+          "$build/apksigner" verify "$receipt/public-digest.apk"
+          rm -f "$RUNNER_TEMP/digest-fixture-signing.p12"
+          if ! test -c /dev/kvm || ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            echo 'BLOCKED: stock emulator acceleration unavailable to runner' | tee "$receipt/venue.txt"
+            exit 1
+          fi
+          printf 'no\n' | avdmanager create avd --name cre_public_digest --package 'system-images;android-35;google_apis;x86_64' --force
+          emulator -avd cre_public_digest -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/digest-emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+          timeout 180 adb -s emulator-5554 wait-for-device
+          ready=0
+          for i in $(seq 1 36); do
+            if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then ready=1; break; fi
+            sleep 5
+          done
+          test "$ready" = 1
+          for prop in ro.build.version.sdk ro.build.version.release ro.product.cpu.abi ro.build.fingerprint; do
+            printf '%s=' "$prop" >> "$receipt/guest.txt"
+            adb -s emulator-5554 shell getprop "$prop" >> "$receipt/guest.txt"
+          done
+          adb -s emulator-5554 install "$receipt/public-digest.apk"
+          timeout 60 adb -s emulator-5554 shell am instrument -w org.cre.publicdigest/.DigestProbe | tee "$receipt/instrumentation.txt"
+          python3 - "$receipt/instrumentation.txt" <<'PY'
+          import hashlib, pathlib, sys
+          report = pathlib.Path(sys.argv[1]).read_text()
+          for i, (algorithm, message) in enumerate([(a,m) for a in ('sha256','sha512') for m in (b'abc',b'a'*1000000)]):
+              digest = hashlib.new(algorithm,message).hexdigest()
+              assert f'INSTRUMENTATION_RESULT: case_{i}={digest}|true|true' in report, (i, 'missing exact result')
+          assert 'INSTRUMENTATION_RESULT: sdk=35' in report
+          assert 'INSTRUMENTATION_CODE: -1' in report
+          print('PASS: 4 public digest KATs and 4 deliberate mismatch controls; stock app API only')
+          PY
+      - name: Hash available receipt
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/public-digest-receipt"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: stock-android-api35-public-digest
+          path: ${{ runner.temp }}/public-digest-receipt/
+          retention-days: 7
+          if-no-files-found: error
+  cts-release-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record exact upstream Android 15 CTS release reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cts-reference"
+          cd "$RUNNER_TEMP/cts-reference"
+          printf '%s\n' 'Scope: Android 15 CTS source reference only; suite not downloaded or executed.' 'Canonical downloads: https://source.android.com/docs/compatibility/cts/downloads' 'CDD: https://source.android.com/docs/compatibility/15/android-15-cdd' 'Release: android-cts-15.0_r10' > scope.txt
+          timeout 90 git ls-remote --exit-code https://android.googlesource.com/platform/cts 'refs/tags/android-cts-15.0_r10' 'refs/tags/android-cts-15.0_r10^{}' | tee source-ref.txt
+          sha256sum scope.txt source-ref.txt > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android15-cts-r10-reference
+          path: ${{ runner.temp }}/cts-reference/
+          retention-days: 7
+          if-no-files-found: error
