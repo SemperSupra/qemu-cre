@@ -1,0 +1,55 @@
+name: CRE-07 Android EGL provider
+on:
+  push:
+    branches: [rdte/cre07-rutabaga-context-1222]
+    paths: ['hardware/accelerators/rutabaga/recompose.sh','hardware/accelerators/rutabaga/render.c','hardware/accelerators/rutabaga/pixels.c']
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: Include experimental full-system ARM64 SDK jobs
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  recompose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          ( abi=arm64-v8a arch=aarch64 bash hardware/accelerators/rutabaga/recompose.sh ) 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recompose
+          path: out/
+          retention-days: 7
+  backend:
+    if: github.event_name == 'workflow_dispatch' && inputs.backend
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [virt, ranchu]
+    env:
+      machine: ${{ matrix.machine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          ( bash hardware/accelerators/rutabaga/backend.sh ) 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: backend-${{ matrix.machine }}
+          path: out/
+          retention-days: 7

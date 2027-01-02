@@ -1,0 +1,45 @@
+name: CRE-07 functional ARM64 fixtures
+on:
+  push:
+    branches: [rdte/cre07-rutabaga-context-1222]
+    paths:
+      - 'hardware/accelerators/rutabaga/paired-*.sh'
+      - 'hardware/accelerators/rutabaga/scanout*'
+      - 'hardware/accelerators/rutabaga/test_scanout.py'
+      - '.github/workflows/cre07-functional.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -B -m unittest -v test_scanout
+          python3 -BO -m unittest -v test_scanout
+        working-directory: hardware/accelerators/rutabaga/
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [paired-android, scanout]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          bash "hardware/accelerators/rutabaga/${{ matrix.fixture }}.sh" 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: functional-${{ matrix.fixture }}
+          path: out/
+          retention-days: 7

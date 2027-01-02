@@ -1,0 +1,32 @@
+name: Graphics runtime and ARM64 EGL probes
+on:
+  push:
+    branches: [rdte/cre07-rutabaga-context-1222]
+    paths: ['hardware/accelerators/rutabaga/runtime.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [mesa, ndk, reference]
+    env:
+      lane: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          bash hardware/accelerators/rutabaga/runtime.sh 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ matrix.lane }}
+          path: out/
+          retention-days: 7

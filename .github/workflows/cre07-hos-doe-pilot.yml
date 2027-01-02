@@ -1,0 +1,35 @@
+name: CRE-07 HOS DOE-01 paired hosted pilot
+on:
+  push:
+    branches: [rdte/cre07-rutabaga-context-1222]
+    paths:
+      - 'hardware/accelerators/rutabaga/hos_doe_*'
+      - 'hardware/accelerators/rutabaga/test_hos_doe.py'
+      - '.github/workflows/cre07-hos-doe-pilot.yml'
+permissions:
+  contents: read
+jobs:
+  block:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        block: [1, 2, 3, 4]
+    env:
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -o pipefail
+          mkdir out
+          bash hardware/accelerators/rutabaga/hos_doe_pilot.sh 2>&1 | tee out/log
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hos-doe-01-pilot-block-${{ matrix.block }}
+          path: out/
+          retention-days: 7
