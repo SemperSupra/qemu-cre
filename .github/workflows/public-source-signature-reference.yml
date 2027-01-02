@@ -1,0 +1,61 @@
+name: Public source release signature reference
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/public-source-signature-reference.yml'
+permissions: {}
+jobs:
+  source-signature:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify published source tarball signature only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p receipt
+          asset='qemu-11.2.0.tar.xz'
+          url='https://download.qemu.org/qemu-11.2.0.tar.xz'
+          fp='CEACC9E15534EBABB82D3FA03353C9CEF108B584'
+          keyurl='https://keys.openpgp.org/vks/v1/by-fingerprint/CEACC9E15534EBABB82D3FA03353C9CEF108B584'
+          work="$(mktemp -d "$RUNNER_TEMP/source-signature.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          mkdir -m 700 "$work/gnupg"
+          {
+            printf 'asset=%s\nurl=%s\nkey_url=%s\nexpected_primary_fingerprint=%s\n' "$asset" "$url" "$keyurl" "$fp"
+            printf 'run_id=%s\nevent_commit=%s\nscope=source_archive_signature_only_no_extract_build_install_execute\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+          } > receipt/result.txt
+          rc=0
+          curl --fail --silent --show-error --location --proto '=https' --max-time 300 --max-filesize 1500000000 --output "$work/$asset" "$url" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'result=ARCHIVE_DOWNLOAD_FAILED\ndownload_exit=%s\n' "$rc" >> receipt/result.txt
+            exit 1
+          fi
+          printf 'bytes=%s\nsha256=%s\n' "$(stat -c '%s' "$work/$asset")" "$(sha256sum "$work/$asset" | cut -d ' ' -f1)" >> receipt/result.txt
+          curl --fail --silent --show-error --location --proto '=https' --max-time 45 --max-filesize 1000000 --output receipt/release.sig "$url.sig"
+          curl --fail --silent --show-error --location --proto '=https' --max-time 45 --max-filesize 1000000 --output receipt/release-key.asc "$keyurl"
+          gpg --no-options --batch --homedir "$work/gnupg" --import receipt/release-key.asc > receipt/key-import.txt 2>&1
+          gpg --no-options --batch --homedir "$work/gnupg" --with-colons --fingerprint --list-keys > receipt/key-fingerprints.txt
+          actual="$(awk -F: '$1=="pub"{nextf=1; next} $1=="fpr" && nextf{print $10; nextf=0}' receipt/key-fingerprints.txt)"
+          printf 'actual_primary_fingerprint=%s\n' "$actual" >> receipt/result.txt
+          if [ "$actual" != "$fp" ]; then
+            printf 'result=KEY_FINGERPRINT_MISMATCH\n' >> receipt/result.txt
+            exit 1
+          fi
+          rc=0
+          gpg --no-options --batch --homedir "$work/gnupg" --status-fd 1 --verify receipt/release.sig "$work/$asset" > receipt/signature-status.txt 2> receipt/signature-stderr.txt || rc=$?
+          printf 'verify_exit=%s\n' "$rc" >> receipt/result.txt
+          if [ "$rc" -ne 0 ] || ! awk -v fp="$fp" '$1=="[GNUPG:]" && $2=="VALIDSIG" && ($3==fp || $NF==fp) {n++} END{exit(n==1?0:1)}' receipt/signature-status.txt; then
+            printf 'result=SIGNATURE_UNCONFIRMED\n' >> receipt/result.txt
+            exit 1
+          fi
+          printf 'result=SIGNATURE_VALID_PINNED_PROJECT_KEY\n' >> receipt/result.txt
+          cat receipt/result.txt
+      - name: Preserve small verification receipts only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-source-signature-reference
+          path: receipt/
+          if-no-files-found: error
+          retention-days: 7
