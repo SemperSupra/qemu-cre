@@ -1,0 +1,89 @@
+name: CRE Tegra console
+on:
+  push:
+    branches: [cre-tegra-console-r1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          cd hardware/tegra-console
+          gcc -Wall -Wextra -Werror -fsanitize=address,undefined test.c -o /tmp/model
+          /tmp/model
+          gcc -Wall -Wextra -Werror -O3 -DNDEBUG test.c -o /tmp/fast
+          /tmp/fast
+          python3 profiles.py
+  qtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: qemu/qemu
+          ref: ae35f033b874c627d81d51070187fbf55f0bf1a7
+          path: upstream-build
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu libglib2.0-dev libpixman-1-dev libfdt-dev ninja-build python3-venv
+          cp hardware/tegra-console/{console.h,fixture.c} upstream-build/hw/arm/
+          cd upstream-build
+          sed -i "/^hw_arch +=/i arm_ss.add(files('fixture.c'))" hw/arm/meson.build
+          ./configure --target-list=aarch64-softmmu --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-tools --enable-tcg --disable-kvm --without-default-devices
+          ninja -C build -j4 qemu-system-aarch64
+          python3 ../hardware/tegra-console/qtest.py build/qemu-system-aarch64
+          bash ../hardware/tegra-console/guest.sh build/qemu-system-aarch64
+  maxwell-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/agent-dispatch
+          ref: 12330dceb23091d204ccc3d8f17abfcfadd5dc7c
+          path: src0
+          sparse-checkout: qualification/cre_gpu_r01/isa
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/agent-dispatch
+          ref: f27f019af15c98b17e638465b61f5cf23ad7f03d
+          path: src1
+          sparse-checkout: qualification/cre_gpu_r76_predicate
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/agent-dispatch
+          ref: ae3818fbbe472b8d91b43317a3194dd61f2019d9
+          path: src2
+          sparse-checkout: qualification/cre_gpu_r77_compare
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SemperSupra/agent-dispatch
+          ref: 455579e952e6648ade9c3475500ffd1eb1064b75
+          path: src3
+          sparse-checkout: qualification/cre_gpu_r78_program
+          persist-credentials: false
+      - name: Replay T210 Maxwell host arithmetic reference
+        run: |
+          mkdir reference
+          cp src0/qualification/cre_gpu_r01/isa/{*.go,go.mod} reference/
+          cp src1/qualification/cre_gpu_r76_predicate/predicated_iadd.go src2/qualification/cre_gpu_r77_compare/compare_predicate.go reference/
+          cp src3/qualification/cre_gpu_r78_program/*.go reference/
+          cd reference
+          export GOTOOLCHAIN=local GOPROXY=off
+          go version
+          go test -race -count=1 -v ./... | tee ../results.txt
+          grep -F 'MASKED_PROGRAM cases=3552 lane_slots=113664' ../results.txt
+          go vet ./...
