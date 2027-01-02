@@ -1,0 +1,41 @@
+name: Generic EGL graphics qualification
+on:
+  pull_request:
+    paths:
+      - 'qualification/generic-egl/**'
+      - '.github/workflows/generic-egl-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  graphics:
+    name: Generic EGL ${{ matrix.batch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: [A, C]
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      EGL_PLATFORM: surfaceless
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install public Mesa runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+          dpkg-query -W libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+      - name: Execute original synthetic graphics workload
+        run: python3 qualification/generic-egl/probe.py ${{ matrix.batch }} evidence
+      - name: Independently verify output pixels and controls
+        run: python3 qualification/generic-egl/verify.py evidence
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: generic-egl-${{ matrix.batch }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
