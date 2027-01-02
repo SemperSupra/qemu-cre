@@ -1,0 +1,35 @@
+name: Ordinary MLX synthetic array parity R1
+on:
+  pull_request:
+    paths:
+      - 'qualification/mac-mlx-array-smoke/**'
+      - '.github/workflows/mac-mlx-array-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned MLX in disposable environment
+        run: |
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/mlx-smoke"
+          "$RUNNER_TEMP/mlx-smoke/bin/python" -m pip install --only-binary=:all: mlx==0.32.4
+          "$RUNNER_TEMP/mlx-smoke/bin/python" -m pip freeze
+      - name: Check fixed synthetic arrays on GPU and CPU
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/mlx-smoke/bin/python" qualification/mac-mlx-array-smoke/smoke.py | tee "$RUNNER_TEMP/receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mlx-parity-${{ matrix.runner }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: warn
+          retention-days: 7
