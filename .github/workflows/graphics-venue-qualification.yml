@@ -1,0 +1,64 @@
+name: Graphics venue enumeration and classification
+on:
+  pull_request:
+    paths:
+      - 'qualification/graphics-venue/**'
+      - '.github/workflows/graphics-venue-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  native-software:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install public Vulkan software reference
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends vulkan-tools mesa-vulkan-drivers
+          mkdir -p evidence
+          dpkg-query -W vulkan-tools mesa-vulkan-drivers > evidence/packages.txt
+      - name: Observe Vulkan software device
+        run: |
+          set -eu
+          dpkg-query -L mesa-vulkan-drivers > evidence/installed-paths.txt
+          mapfile -t manifests < <(grep -E '^/usr/share/vulkan/icd.d/lvp_icd(\.[[:alnum:]_]+)?\.json$' evidence/installed-paths.txt || true)
+          printf '%s\n' "${manifests[@]}" > evidence/manifest-candidates.txt
+          test "${#manifests[@]}" -eq 1
+          export VK_DRIVER_FILES="${manifests[0]}"
+          test -r "$VK_DRIVER_FILES"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          trap 'rmdir "$XDG_RUNTIME_DIR" || true' EXIT
+          vulkaninfo --summary > evidence/summary.txt 2> evidence/stderr.txt
+          grep -Eq 'deviceType[[:space:]]*=[[:space:]]*PHYSICAL_DEVICE_TYPE_CPU' evidence/summary.txt
+          grep -Eiq 'llvmpipe|lavapipe' evidence/summary.txt
+          python3 qualification/graphics-venue/classify.py evidence/summary.txt evidence/classification.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: graphics-venue-D1
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+  classification-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate data-only synthetic cases in two modes
+        run: |
+          mkdir -p evidence
+          python3 qualification/graphics-venue/test_classify.py evidence/normal.json
+          python3 -O qualification/graphics-venue/test_classify.py evidence/optimized.json
+          cmp evidence/normal.json evidence/optimized.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: graphics-venue-D2
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
