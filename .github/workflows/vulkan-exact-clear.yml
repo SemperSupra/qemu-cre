@@ -1,0 +1,61 @@
+name: Generic Vulkan exact transfer-clear
+on:
+  pull_request:
+    paths:
+      - 'qualification/vulkan-exact-clear/**'
+      - '.github/workflows/vulkan-exact-clear.yml'
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: CPU Vulkan exact-clear (${{ matrix.cell }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [A, B]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install public distribution SDK
+        run: |
+          mkdir -p evidence
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan-dev mesa-vulkan-drivers
+          dpkg-query -W libvulkan-dev libvulkan1 mesa-vulkan-drivers > evidence/packages.txt
+      - name: Select CPU-only manifest and compile
+        run: |
+          set -euo pipefail
+          mapfile -t manifests < <(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd[^/]*\.json$')
+          test "${#manifests[@]}" -eq 1
+          test -f "${manifests[0]}"
+          printf '%s\n' "${manifests[0]}" > evidence/icd-path.txt
+          sha256sum "${manifests[0]}" > evidence/icd-sha.txt
+          printf 'VK_DRIVER_FILES=%s\nVK_ICD_FILENAMES=%s\n' "${manifests[0]}" "${manifests[0]}" >> "$GITHUB_ENV"
+          cc -std=c11 -O2 -Wall -Wextra -Werror qualification/vulkan-exact-clear/clear.c -lvulkan -o /tmp/cre-vk-exact
+      - name: Execute original reference fixture
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          timeout 45s /tmp/cre-vk-exact "$CELL" evidence/image.rgba > evidence/stdout.txt 2> evidence/stderr.txt
+      - name: Independently verify bytes and preserve verdict
+        if: always()
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          mkdir -p evidence
+          set +e
+          python3 qualification/vulkan-exact-clear/verify.py "$CELL" evidence > evidence/result.json
+          normal=$?
+          python3 -O qualification/vulkan-exact-clear/verify.py "$CELL" evidence > evidence/result-optimized.json
+          optimized=$?
+          cmp evidence/result.json evidence/result-optimized.json
+          equal=$?
+          if [ "$normal" -ne 0 ] || [ "$optimized" -ne 0 ] || [ "$equal" -ne 0 ]; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vk-exact-clear-${{ matrix.cell }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
