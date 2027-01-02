@@ -1,0 +1,101 @@
+name: REL-PKG-PUBLIC offline candidate
+on:
+  push:
+    branches: ['rdte/rel-pkg-public-20261227']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        replicate: [A, B]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      GOPROXY: off
+      GOSUMDB: off
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: -mod=readonly
+      GOOS: linux
+      GOARCH: amd64
+      GOAMD64: v1
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and verify offline candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cre-candidate"
+          out="$RUNNER_TEMP/cre-candidate"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          {
+            printf 'source=%s\nrun=%s\njob=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_JOB"
+            go version
+            uname -a
+            python3 --version
+          } > "$out/venue.txt"
+          cd qualification/release-package
+          python3 -m unittest -v
+          python3 -O -m unittest -v
+          cd ../..
+          go test -count=1 ./...
+          go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$out/crectl" ./cmd/crectl
+          (cd "$out"; go version -m crectl) > "$out/build-info.txt"
+          {
+            printf 'Module inventory (no license assertions)\n'
+            go list -m -f '{{.Path}} {{.Version}}' all
+            printf 'Standard-library package inventory\n'
+            go list -deps -f '{{if .Standard}}{{.ImportPath}}{{end}}' ./cmd/crectl | sed '/^$/d' | LC_ALL=C sort
+          } > "$out/components.txt"
+          python3 qualification/release-package/package.py pack --binary "$out/crectl" --build-info "$out/build-info.txt" --components "$out/components.txt" --registry registry/capabilities --output "$out/candidate.zip" --source "$GITHUB_SHA" --toolchain "$(go env GOVERSION)" > "$out/manifest.receipt.json"
+          python3 qualification/release-package/package.py verify --archive "$out/candidate.zip" --source "$GITHUB_SHA" --registry registry/capabilities --output "$out/installed" > "$out/verify.receipt.json"
+          cmp "$out/manifest.receipt.json" "$out/verify.receipt.json"
+          "$out/installed/bin/crectl" validate "$out/installed/registry" | tee "$out/smoke.log"
+          grep -q 'offline metadata only; no runtime qualification' "$out/smoke.log"
+          printf '{}' > "$out/invalid.json"
+          set +e
+          "$out/installed/bin/crectl" validate "$out/invalid.json" > "$out/refusal.log" 2>&1
+          rc=$?
+          set -e
+          test "$rc" = 1
+          grep -q '^REFUSED:' "$out/refusal.log"
+          (cd "$out"; sha256sum candidate.zip > candidate.sha256)
+      - name: Retain original candidate and evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rel-pkg-public-${{ matrix.replicate }}
+          path: |
+            ${{ runner.temp }}/cre-candidate/candidate.zip
+            ${{ runner.temp }}/cre-candidate/candidate.sha256
+            ${{ runner.temp }}/cre-candidate/*receipt.json
+            ${{ runner.temp }}/cre-candidate/*.log
+            ${{ runner.temp }}/cre-candidate/venue.txt
+          if-no-files-found: error
+          retention-days: 7
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: rel-pkg-public-*
+          path: candidates
+      - name: Compare exact candidate bytes independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          for variant in A B; do
+            (cd "candidates/rel-pkg-public-$variant"; sha256sum -c candidate.sha256)
+          done
+          cmp candidates/rel-pkg-public-A/manifest.receipt.json candidates/rel-pkg-public-B/manifest.receipt.json
+          cmp candidates/rel-pkg-public-A/candidate.zip candidates/rel-pkg-public-B/candidate.zip
+          sha256sum candidates/rel-pkg-public-A/candidate.zip
+          echo 'Matched two hosted candidate archives; offline scope only; not a release.'
