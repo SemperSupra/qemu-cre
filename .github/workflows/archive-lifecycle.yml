@@ -1,0 +1,39 @@
+name: Synthetic archive lifecycle and copy-availability DOE
+on:
+  pull_request:
+    paths:
+      - qualification/archive-lifecycle/**
+      - .github/workflows/archive-lifecycle.yml
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [lifecycle, doe]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Synthetic panel
+        env:
+          PANEL: ${{ matrix.panel }}
+        run: |
+          set -eu
+          git rev-parse HEAD
+          python3 --version
+          python3 -I -B qualification/archive-lifecycle/"$PANEL".py
+          mkdir normal
+          mv archive-output/*.json normal/
+          python3 -O -I -B qualification/archive-lifecycle/"$PANEL".py
+          cmp normal/"$PANEL".json archive-output/"$PANEL".json
+          mv normal/"$PANEL".json archive-output/"$PANEL"-normal.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: archive-${{ matrix.panel }}
+          path: archive-output/
+          if-no-files-found: error
+          retention-days: 7
