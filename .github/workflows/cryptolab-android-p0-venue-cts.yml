@@ -1,0 +1,146 @@
+name: Stock Android venue and CTS package provenance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cryptolab-android-p0-venue-cts.yml'
+permissions:
+  contents: read
+jobs:
+  venue:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - name: Check stock emulator venue and boot only if normally eligible
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/venue-receipt"
+          mkdir -p "$receipt"
+          printf '%s\n' "label=${{ matrix.os }}" "arch=$RUNNER_ARCH" "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > "$receipt/scope.txt"
+          cat /etc/os-release > "$receipt/os-release.txt"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          if ! command -v emulator >/dev/null; then
+            echo 'BLOCKED: stock emulator absent' | tee "$receipt/status.txt"; exit 1
+          fi
+          emulator -version > "$receipt/emulator-version.txt" 2>&1
+          set +e
+          emulator -accel-check > "$receipt/accel-check.txt" 2>&1
+          check=$?
+          set -e
+          cat "$receipt/accel-check.txt"
+          printf 'accel_check_exit=%s\n' "$check" >> "$receipt/scope.txt"
+          if [ "$check" -ne 0 ] || ! test -c /dev/kvm || ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            echo 'BLOCKED: stock emulator acceleration not normally accessible' | tee "$receipt/status.txt"; exit 1
+          fi
+          echo 'ELIGIBLE: acceleration diagnostic and access checks passed; boot not yet verified' > "$receipt/status.txt"
+          sdkmanager --install 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          cat "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/source.properties" > "$receipt/system-image.txt"
+          printf 'no\n' | avdmanager create avd --name cre_public_venue --package 'system-images;android-35;google_apis;x86_64' --force
+          emulator -avd cre_public_venue -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/venue-emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+          timeout 180 adb -s emulator-5554 wait-for-device
+          ready=0
+          for i in $(seq 1 36); do
+            if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then ready=1; break; fi
+            sleep 5
+          done
+          if [ "$ready" != 1 ]; then echo 'BLOCKED: boot not observed within budget' | tee "$receipt/status.txt"; exit 1; fi
+          for prop in ro.build.version.sdk ro.build.version.release ro.product.cpu.abi ro.build.fingerprint; do
+            printf '%s=' "$prop" >> "$receipt/guest.txt"
+            adb -s emulator-5554 shell getprop "$prop" >> "$receipt/guest.txt"
+          done
+          test "$(adb -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          echo 'PASS: stock API 35 boot observed; no authentication or cryptographic tests run' | tee "$receipt/status.txt"
+      - name: Hash receipt
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/venue-receipt"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: stock-venue-${{ matrix.os }}
+          path: ${{ runner.temp }}/venue-receipt/
+          retention-days: 7
+          if-no-files-found: error
+  cts-package-provenance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Verify published release reference and bounded archive metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cts-package-receipt"
+          cd "$RUNNER_TEMP/cts-package-receipt"
+          printf '%s\n' 'CTS archive provenance only; no extraction, execution or certification.' "workflow_sha=$GITHUB_SHA" "run_id=$GITHUB_RUN_ID" > scope.txt
+          timeout 60 git ls-remote --exit-code https://android.googlesource.com/platform/cts 'refs/tags/android-cts-15.0_r10' 'refs/tags/android-cts-15.0_r10^{}' | tee source-ref.txt
+          python3 - <<'PY'
+          import hashlib, json, pathlib, time, urllib.request, urllib.parse
+          page = 'https://source.android.com/docs/compatibility/cts/downloads'
+          url = 'https://dl.google.com/dl/android/cts/android-cts-15_r10-linux_x86-x86.zip'
+          limit = 2 * 1024**3
+          result = {'canonical_page':page,'release':'android-cts-15.0_r10','published_url':url,
+                    'byte_budget':limit,'download_time_budget_seconds':180,'publisher_checksum':None,
+                    'classification':'UNKNOWN','archive_extracted':False,'suite_executed':False}
+          path=pathlib.Path('package.json')
+          try:
+              with urllib.request.urlopen(page, timeout=30) as p:
+                  body=p.read(4*1024**2)
+                  result['canonical_page_http']=p.status
+                  result['canonical_page_sha256']=hashlib.sha256(body).hexdigest()
+                  result['link_observed']=url.encode() in body and b'android-cts-15.0_r10' in body
+              if not result['link_observed']:
+                  raise RuntimeError('release link or tag not confirmed from canonical page')
+              with urllib.request.urlopen(urllib.request.Request(url,method='HEAD'),timeout=30) as r:
+                  result['http_status']=r.status
+                  result['final_url']=r.url
+                  if urllib.parse.urlparse(r.url).hostname != 'dl.google.com':
+                      raise RuntimeError('unexpected archive host')
+                  for field in ('Content-Length','Content-Type','ETag','Last-Modified'):
+                      result[field.lower()]=r.headers.get(field)
+              length=int(result['content-length'] or 0)
+              result['content_length_bytes']=length
+              if not (0 < length <= limit):
+                  result['classification']='REFERENCE_AND_HTTP_METADATA_ONLY'
+                  result['reason']='archive size not within bounded byte budget'
+              else:
+                  start=time.monotonic()
+                  h=hashlib.sha256(); n=0
+                  with urllib.request.urlopen(url,timeout=20) as r:
+                      if urllib.parse.urlparse(r.url).hostname != 'dl.google.com': raise RuntimeError('unexpected archive host')
+                      while True:
+                          data=r.read(1024*1024)
+                          if not data: break
+                          n+=len(data)
+                          if n>length or n>limit or time.monotonic()-start>180: raise RuntimeError('archive byte/time budget exceeded')
+                          h.update(data)
+                  if n!=length: raise RuntimeError('body length differs from published HTTP metadata')
+                  result.update(classification='OBSERVED_ARCHIVE_DIGEST',bytes_streamed=n,observed_sha256=h.hexdigest(),
+                                reason='locally measured hash, not publisher-authenticated checksum')
+          except Exception as e:
+              result.update(classification='PARTIAL_OR_BLOCKED',reason=str(e)[:250])
+          finally:
+              path.write_text(json.dumps(result,indent=2)+'\n')
+              print(path.read_text())
+          if result['classification']=='PARTIAL_OR_BLOCKED': raise SystemExit(1)
+          PY
+      - name: Hash receipt
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/cts-package-receipt"
+          find . -maxdepth 1 -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android15-cts-r10-package-provenance
+          path: ${{ runner.temp }}/cts-package-receipt/
+          retention-days: 7
+          if-no-files-found: error
