@@ -1,0 +1,45 @@
+name: Q3 disposable release source-union rehearsal
+on:
+  pull_request:
+    paths:
+      - qualification/q3-release-integration-rehearsal/**
+      - .github/workflows/q3-release-integration-rehearsal.yml
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch fixed public source objects
+        run: |
+          set -euo pipefail
+          for ref in ff9e6e451a631acca62b525b8cbdfa4ed885b1d7 145b79bccce7eff85dee287c271db1c7ff872103 f05f4cf3a459a47f7a58ddb45ad3be40e570c9f6 fa87f7e11b1cf9eca4f70b47566f4536a91e4c81; do
+            git cat-file -e "$ref^{commit}" || git fetch --no-tags origin "$ref"
+          done
+      - name: Rehearse exact source union offline
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          root=qualification/q3-release-integration-rehearsal
+          sha256sum "$root/pins.json" "$root/rehearse.py" > evidence/source-sha256.txt
+          opts=()
+          if [ "$MODE" = optimized ]; then opts=(-O); fi
+          python3 "${opts[@]}" "$root/rehearse.py" --out evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: q3-release-rehearsal-${{ matrix.mode }}
+          path: evidence/
+          retention-days: 7
